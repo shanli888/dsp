@@ -706,9 +706,9 @@ function renderSoundField(){
   document.querySelectorAll('#sfQuick button').forEach(b=>
     b.classList.toggle('on',parseFloat(b.dataset.x)===SF.x && parseFloat(b.dataset.y)===SF.y));
   const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  // 同步滑块位置（快捷按钮/回中改变坐标时同步显示）
+  // 同步滑块位置（快捷按钮改变坐标时同步显示）
   const sy=$('sfY');
-  sx.value=Math.round(SF.x*100); sy.value=Math.round(SF.y*100);
+  sx.value=Math.round(SF.x*100); sy.value=Math.round(-SF.y*100);
   // 坐标文本
   const lr = Math.abs(SF.x)<0.08?'居中':(SF.x<0?'左 '+Math.round(-SF.x*100)+'%':'右 '+Math.round(SF.x*100)+'%');
   const fb = Math.abs(SF.y)<0.08?'居中':(SF.y<0?'后 '+Math.round(-SF.y*100)+'%':'前 '+Math.round(SF.y*100)+'%');
@@ -935,7 +935,7 @@ $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
 // 声场滑块：拖动实时更新预测值，松手(change)后写入设备
 $('sfX').addEventListener('input',e=>{ SF.x=parseInt(e.target.value,10)/100; renderSoundField(); });
-$('sfY').addEventListener('input',e=>{ SF.y=parseInt(e.target.value,10)/100; renderSoundField(); });
+$('sfY').addEventListener('input',e=>{ SF.y=-parseInt(e.target.value,10)/100; renderSoundField(); });
 const sfWrite=async()=>{
   if(!S.connected){toast('请先连接设备');return;}
   const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
@@ -958,14 +958,6 @@ $('sfQuick').addEventListener('click',async e=>{
   try{ await applySoundField(src.l,src.r,sfMix(SF.x,SF.y)); }
   catch(err){ toast('写入失败: '+errText(err)); }
 });
-$('sfApply').onclick=async()=>{
-  if(!S.connected){toast('请先连接设备');return;}
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  try{await applySoundField(src.l,src.r,sfMix(SF.x,SF.y));}
-  catch(e){toast('写入失败: '+errText(e))}
-};
-$('sfCenter').onclick=()=>{SF.x=0;SF.y=0;renderSoundField();};
-
 // Tabs
 $('tabs').addEventListener('click',e=>{
   const tab=e.target.closest('.tab'); if(!tab)return;

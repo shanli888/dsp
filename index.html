@@ -89,7 +89,6 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .sf-w .bar{flex:1;height:7px;background:var(--line);border-radius:6px;overflow:hidden}
 .sf-w .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:6px;transition:width .1s}
 .sf-w .v{width:24px;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums}
-.sf-btns{display:flex;gap:10px;margin-top:14px}
 
 /* Connect bar */
 .connect{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:14px}
@@ -147,6 +146,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .slider-head .name{color:var(--txt);font-weight:550}
 .slider-head .val{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600;font-size:12.5px}
 .scale{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:2px}
+.scale .dir{font-size:15px;font-weight:700;color:var(--txt)}
 
 /* eq graph */
 .eq-wrap{position:relative;background:var(--panel2);border:1px solid var(--line);
@@ -268,7 +268,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     </div>
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
-      <p class="desc">按原厂路由：前/后左声道只取 L、前/后右声道只取 R、<b>中置左右各 50% 混合</b>。用下方两个滑块设置前后左右，调整后点"写入声场"生效；只影响所选音源（本车无超低、环绕）。</p>
+      <p class="desc">按原厂路由：前/后左声道只取 L、前/后右声道只取 R、<b>中置左右各 50% 混合</b>。拖动下方两个滑块设置前后左右，松手即写入设备；快捷按钮也可直接切换。只影响所选音源（本车无超低、环绕）。</p>
       <div class="sf-quick" id="sfQuick">
         <button data-x="0" data-y="0">居中</button>
         <button data-x="0" data-y="0.75">偏前</button>
@@ -284,20 +284,16 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <div class="slider-row">
           <div class="slider-head"><span class="name">左右</span><span class="val" id="sfXVal">居中</span></div>
           <input type="range" id="sfX" min="-100" max="100" value="0" step="1">
-          <div class="scale"><span>左</span><span>居中</span><span>右</span></div>
+          <div class="scale"><span class="dir">左</span><span>居中</span><span class="dir">右</span></div>
         </div>
         <div class="slider-row">
           <div class="slider-head"><span class="name">前后</span><span class="val" id="sfYVal">居中</span></div>
           <input type="range" id="sfY" min="-100" max="100" value="0" step="1">
-          <div class="scale"><span>后</span><span>居中</span><span>前</span></div>
+          <div class="scale"><span class="dir">前</span><span>居中</span><span class="dir">后</span></div>
         </div>
       </div>
       <div class="sf-pos" id="sfPos">左右 居中 · 前后 居中</div>
       <div class="sf-srclbl">当前源：<span id="sfSrcLbl">蓝牙 (项6/7)</span></div>
-      <div class="sf-btns">
-        <button class="btn" id="sfApply">写入声场</button>
-        <button class="btn ghost sm" id="sfCenter">回中</button>
-      </div>
       <div id="sfWeights" style="margin-top:14px"></div>
     </div>
   </section>
