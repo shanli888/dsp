@@ -734,7 +734,7 @@ function renderSoundField(){
 }
 
 // ---------- 渲染 ----------
-function renderAll(){ renderHome();renderSources();renderSysParams();renderSoundField(); }
+function renderAll(){ renderHome();renderSources();renderSysParams();renderInputGain();renderSoundField(); }
 
 function renderSources(){
   const s=$('sourceSelect');
@@ -898,6 +898,11 @@ $('homeGroups').addEventListener('click',e=>{
   recallPreset(parseInt(cell.dataset.g,10));
 });
 $('btnConnect').onclick=()=>connect(false);
+// 右上角状态点击：未连接/连接失败时直接打开蓝牙选择弹窗
+$('statusChip').onclick=()=>{
+  if(S.connected) { toast('已连接到 '+S.deviceName); return; }
+  connect(false);
+};
 $('btnShowAll').onclick=()=>connect(true);
 $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;

@@ -37,7 +37,10 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .ttl h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.5px}
 .ttl .sub{font-size:11px;color:var(--sub);margin-top:2px}
 .st{display:flex;align-items:center;gap:6px;font-size:12px;padding:7px 11px;border-radius:20px;
-  background:var(--panel2);color:var(--sub);white-space:nowrap}
+  background:var(--panel2);color:var(--sub);white-space:nowrap;cursor:pointer;user-select:none;
+  border:1px solid transparent;transition:.15s}
+.st:hover{border-color:var(--accent);color:var(--txt)}
+.st:active{transform:scale(.96)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
 .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
@@ -218,26 +221,41 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <h1>DSP-F68 调音台</h1>
     <div class="sub">Web Bluetooth · 车载DSP</div>
   </div>
-  <div class="st" id="statusChip"><span class="dot" id="statusDot"></span><span id="statusTxt">未连接</span></div>
+  <div class="st" id="statusChip" title="点击连接蓝牙设备"><span class="dot" id="statusDot"></span><span id="statusTxt">未连接</span></div>
 </header>
 
 <div class="tabs" id="tabs">
-  <div class="tab active" data-page="quick">快捷</div>
+  <div class="tab active" data-page="home">首页</div>
+  <div class="tab" data-page="tune">调音</div>
   <div class="tab" data-page="system">系统</div>
 </div>
 
 <main>
-  <!-- 快捷 -->
-  <section class="page active" id="page-quick">
-    <div class="card">
-      <h2>预设配置 <span class="badge">点击调用</span></h2>
-      <p class="desc">点击设备内存储的调音方案，立即切换到该配置</p>
-      <div class="groups" id="homeGroups"></div>
-    </div>
+  <!-- 首页 -->
+  <section class="page active" id="page-home">
     <div class="card">
       <h2>音源选择</h2>
       <p class="desc">选择当前输入音源</p>
       <select class="select" id="sourceSelect" aria-label="音源选择"></select>
+    </div>
+    <div class="card">
+      <h2>主音量 <span class="badge">addr 0x90</span></h2>
+      <p class="desc">范围 0–132，设备按 ÷2 显示</p>
+      <div id="masterBox"></div>
+    </div>
+    <div class="card">
+      <h2>音源音量调节 <span class="badge">addr 0x92</span></h2>
+      <p class="desc">分别调节各输入音源的音量 0–100</p>
+      <div id="inputGainRows"></div>
+    </div>
+  </section>
+
+  <!-- 调音 -->
+  <section class="page" id="page-tune">
+    <div class="card">
+      <h2>预设配置 <span class="badge">点击调用</span></h2>
+      <p class="desc">点击设备内存储的调音方案，立即切换到该配置</p>
+      <div class="groups" id="homeGroups"></div>
     </div>
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
@@ -272,11 +290,6 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <button class="btn ghost sm" id="sfCenter">回中</button>
       </div>
       <div id="sfWeights" style="margin-top:14px"></div>
-    </div>
-    <div class="card">
-      <h2>主音量 <span class="badge">addr 0x90</span></h2>
-      <p class="desc">范围 0–132，设备按 ÷2 显示</p>
-      <div id="masterBox"></div>
     </div>
   </section>
 
