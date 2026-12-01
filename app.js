@@ -683,19 +683,24 @@ function renderHome(){
 // ---------- 声场调节 ----------
 let SF = { x:0, y:0, src:'bt' };  // x:-1左..1右, y:-1后..1前
 
-// 由声场坐标计算各通道的 L/R 混音值（0..100），复刻原厂路由语义：
-//   居中 = 原厂默认（左通道 L=100，右通道 R=100，中置 L=R=50）
-//   偏移 = 以原厂默认为满值，靠近的通道保持，远离的按距离衰减
-//   L 项与 R 项分别写不同值，保留立体声骨架；超低/环绕不参与
+// 由声场坐标计算各通道的 L/R 混音值（0..100）：
+//   前后滑块控制前/后排比例：全前 → 后排为 0，全后 → 前排为 0
+//   左右滑块控制左/右声道比例：全左 → 右声道为 0，全右 → 左声道为 0
+//   居中保持原厂满值（前/后/左/右均 100，中置 L=R=50）；超低/环绕不参与
 function sfMix(x,y){
-  const dist=(p,px,py)=>{ const dx=px-p.x, dy=py-p.y; return 1/(1+3.2*(dx*dx+dy*dy)); };
+  // y: -1 全后 ... 0 居中 ... +1 全前
+  // x: -1 全左 ... 0 居中 ... +1 全右
+  const front = y>=0 ? 100 : Math.round(100*(1+y));
+  const rear  = y<=0 ? 100 : Math.round(100*(1-y));
+  const left  = x<=0 ? 100 : Math.round(100*(1-x));
+  const right = x>=0 ? 100 : Math.round(100*(1+x));
   const out = new Array(8).fill(null);
-  for(const ch of SF_CH){
-    const p=SPK_POS[ch];
-    const g=clamp(dist(p,x,y)/dist(p,0,0),0,1);  // 居中时恰为 1 → 原厂满值
-    const r=SF_ROUTE[ch];
-    out[ch]={ l:Math.round(r.l*g), r:Math.round(r.r*g) };
-  }
+  // 0 前左(左声道) 1 前右(右声道) 2 后左(左声道) 3 后右(右声道) 4 中置(左右各半)
+  out[0]={l:Math.round(front*left/100),  r:0};
+  out[1]={l:0, r:Math.round(front*right/100)};
+  out[2]={l:Math.round(rear*left/100),   r:0};
+  out[3]={l:0, r:Math.round(rear*right/100)};
+  out[4]={l:50, r:50};
   return out;
 }
 

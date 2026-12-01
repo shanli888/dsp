@@ -61,6 +61,7 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .sf-quick button.on{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
 .sf-sliders{margin:14px 0 6px;padding:14px 12px 6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px}
 .sf-sliders .slider-row{margin-bottom:14px}
+.sf-sliders .slider-head{justify-content:flex-end}
 .sf-srcs{display:flex;gap:8px;margin:2px 0 12px}
 .sf-src{flex:1;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);
   text-align:center;font-size:13px;font-weight:600;color:var(--sub);transition:.15s}
@@ -282,12 +283,12 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       </div>
       <div class="sf-sliders">
         <div class="slider-row">
-          <div class="slider-head"><span class="name">左右</span><span class="val" id="sfXVal">居中</span></div>
+          <div class="slider-head"><span class="val" id="sfXVal">居中</span></div>
           <input type="range" id="sfX" min="-100" max="100" value="0" step="1">
           <div class="scale"><span class="dir">左</span><span>居中</span><span class="dir">右</span></div>
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span class="name">前后</span><span class="val" id="sfYVal">居中</span></div>
+          <div class="slider-head"><span class="val" id="sfYVal">居中</span></div>
           <input type="range" id="sfY" min="-100" max="100" value="0" step="1">
           <div class="scale"><span class="dir">前</span><span>居中</span><span class="dir">后</span></div>
         </div>
