@@ -132,6 +132,15 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .chip.active{background:rgba(0,208,255,.12);border-color:var(--accent);color:var(--accent)}
 
 /* slider row */
+/* 音源音量行：名称 + − 滑块 + + 数值 */
+.srcv{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.srcv:last-child{margin-bottom:0}
+.srcv .nm{flex:0 0 76px;font-size:12.5px;color:var(--txt)}
+.srcv .mv{flex:0 0 26px;height:26px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--txt);font-size:16px;line-height:1;display:grid;place-items:center;cursor:pointer}
+.srcv .mv:active{background:var(--accent);color:#04121a}
+.srcv input[type=range]{flex:1;min-width:0}
+.srcv .vv{flex:0 0 28px;text-align:right;font-size:13px;font-weight:600;color:var(--txt)}
 .slider-row{margin-bottom:16px}
 .slider-row:last-child{margin-bottom:0}
 .slider-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px}
@@ -245,8 +254,8 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     </div>
     <div class="card">
       <h2>音源音量调节 <span class="badge">addr 0x92</span></h2>
-      <p class="desc">分别调节各输入音源的音量 0–100</p>
-      <div id="inputGainRows"></div>
+      <p class="desc">调节各输入音源的音量 0–100，与播放器菜单一致</p>
+      <div id="srcVolRows"></div>
     </div>
   </section>
 

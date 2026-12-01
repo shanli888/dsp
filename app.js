@@ -29,6 +29,8 @@ const SELECT_SOURCES = ['高电平','低电平','蓝牙','光纤','同轴','播�
 // 输入增益 8 路为混音输入通道(高电平1-4/低电平L-R/蓝牙L-R)，与音源选择不是一回事
 const INPUT_SOURCES = ['高电平1','高电平2','高电平3','高电平4','低电平L','低电平R','蓝牙L','蓝牙R'];
 const INPUT_VOL_NAMES = INPUT_SOURCES.slice(0,6);
+// 原厂「音源音量」弹窗的 5 个音源 (k/x4.java + e.java case146)，对应 0x92 payload 前 5 字节 B..F
+const SRC_VOL_NAMES = ['高电平','低电平','蓝牙','数字','播放器/OTG'];
 const OUT_NAMES = ['前左','前右','后左','后右','中置','超低','后左环绕','后右环绕'];
 
 const EQ_FREQ_LABELS = ['20','25','31','40','50','63','80','100','125','160','200','250','315','400','500','630','800','1k','1.2k','1.6k','2k','2.5k','3.1k','4k','5k','6.3k','8k','10k','12.5k','16k','20k'];
@@ -374,7 +376,7 @@ function parse91(P){
 function parse92(P){
   if(P.length<8) return;
   for(let i=0;i<8;i++) S.p.inGain[i]=P[i];
-  renderInputGain(); renderInputVolume();
+  renderInputGain();
 }
 function parse96(P){
   for(let i=0;i<8;i++) S.p.group96[i]=P[i]||0;
@@ -594,8 +596,9 @@ async function write91(){
   toast('输出音量已写入');
 }
 async function write92(){
+  // 前 5 字节为原厂可见的音源音量；后 3 字节无 UI，保持读回的设备原值不误改
   await send(CMD_WRITE,TYPE_SYS,0x92,0,S.p.inGain.slice(0,8));
-  toast('输入源增益已写入');
+  toast('音源音量已写入');
 }
 async function write97(){
   await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1]]);
@@ -785,10 +788,34 @@ function renderOutputVol(){
     S.p.outVol[i]=v; try{await write91();}catch(e){toast('写入失败');}
   });
 }
+// 原厂音源音量：5 个音源，−/+ 步进1，滑块 0–100，写 0x92
 function renderInputGain(){
-  sliderRows('inputGainRows',INPUT_SOURCES,S.p.inGain,async(i,v)=>{
-    if(!S.connected){toast('请先连接设备');return;}
-    S.p.inGain[i]=v; try{await write92();}catch(e){toast('写入失败');}
+  const box=$('srcVolRows'); if(!box) return;
+  if(!box.childElementCount){
+    SRC_VOL_NAMES.forEach((n,i)=>{
+      const row=document.createElement('div'); row.className='srcv';
+      row.innerHTML=`<span class="nm">${n}</span>
+        <span class="mv" id="srcvMinus${i}">−</span>
+        <input type="range" min="0" max="100" value="0" id="srcvRange${i}">
+        <span class="mv" id="srcvPlus${i}">+</span>
+        <span class="vv" id="srcvVal${i}">0</span>`;
+      box.appendChild(row);
+      const apply=async v=>{
+        v=clamp(v,0,100);
+        if(!S.connected){toast('请先连接设备');return;}
+        S.p.inGain[i]=v;
+        $('srcvRange'+i).value=v; $('srcvVal'+i).textContent=v;
+        try{ await write92(); }catch(e){ toast('写入失败: '+errText(e)); }
+      };
+      $('srcvRange'+i).addEventListener('input',e=>$('srcvVal'+i).textContent=e.target.value);
+      $('srcvRange'+i).addEventListener('change',e=>apply(parseInt(e.target.value,10)));
+      $('srcvMinus'+i).onclick=()=>apply((S.p.inGain[i]||0)-1);
+      $('srcvPlus'+i).onclick=()=>apply((S.p.inGain[i]||0)+1);
+    });
+  }
+  SRC_VOL_NAMES.forEach((n,i)=>{
+    const v=S.p.inGain[i]||0;
+    $('srcvRange'+i).value=v; $('srcvVal'+i).textContent=v;
   });
 }
 
