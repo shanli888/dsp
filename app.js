@@ -525,6 +525,13 @@ async function syncAll(){
     await step('系统开关',      ()=>sendWait(CMD_READ,TYPE_SYS,0x97,0,[]));
     await step('方案组',        ()=>sendWait(CMD_READ,TYPE_SYS,0x96,0,[]));
     await delay(200); // 等最后几包设备上报处理完
+    // 同步完成后，用各自源的设备混音值初始化两个声场 tab 的坐标
+    if(S.p.mixLoaded){
+      for(const s of SOUND_FIELD_SOURCES){
+        const f=fieldFromMix(s);
+        if(f){ SF.pos[s.id].x=f.x; SF.pos[s.id].y=f.y; }
+      }
+    }
     try{ renderAll(); }catch(e){ logLine('er','界面渲染异常: '+errText(e)); }
     S.synced = ok>0;
     if(fail===0){
@@ -681,7 +688,11 @@ function renderHome(){
 }
 
 // ---------- 声场调节 ----------
-let SF = { x:0, y:0, src:'bt' };  // x:-1左..1右, y:-1后..1前
+// 每个音源各自保存一套声场坐标，切换 tab 只切换当前源，互不覆盖
+// x:-1左..1右, y:-1后..1前
+let SF = { pos:{ bt:{x:0,y:0}, otg:{x:0,y:0} }, src:'bt' };
+Object.defineProperty(SF,'x',{ get(){return SF.pos[SF.src].x}, set(v){SF.pos[SF.src].x=v} });
+Object.defineProperty(SF,'y',{ get(){return SF.pos[SF.src].y}, set(v){SF.pos[SF.src].y=v} });
 
 // 由声场坐标计算各通道的 L/R 混音值（0..100）：
 //   前后滑块控制前/后排比例：全前 → 后排为 0，全后 → 前排为 0
@@ -967,16 +978,10 @@ const sfWrite=async()=>{
 };
 $('sfX').addEventListener('change',sfWrite);
 $('sfY').addEventListener('change',sfWrite);
-$('sfSrcBtns').addEventListener('click',async e=>{
+$('sfSrcBtns').addEventListener('click',e=>{
   const b=e.target.closest('.sf-src'); if(!b)return;
   if(SF.src===b.dataset.src) return;
-  SF.src=b.dataset.src;
-  // 切换源时先从设备已读回的混音值还原该源原有的声场位置，避免沿用上一个源的配置
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  if(S.p.mixLoaded){
-    const f=fieldFromMix(src);
-    if(f){ SF.x=f.x; SF.y=f.y; }
-  }
+  SF.src=b.dataset.src;  // 仅切换 tab，坐标用该源自己保存的值，不写设备
   renderSoundField();
 });
 $('sfQuick').addEventListener('click',async e=>{
