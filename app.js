@@ -1,0 +1,948 @@
+/* ============================================================
+   DSP-F68 Web Bluetooth 调音台
+   协议从 DSP-F68-Android-V1.0.0 APK 逆向得到
+   ============================================================ */
+
+'use strict';
+
+// ---------- 协议常量 ----------
+const UUID_SERVICE  = '0000ae30-0000-1000-8000-00805f9b34fb';
+// APK g/b.java: ae02 注册通知回调(收到上报走 handler case2)，ae01 为写入特征值
+const UUID_WRITE    = '0000ae01-0000-1000-8000-00805f9b34fb';
+const UUID_NOTIFY   = '0000ae02-0000-1000-8000-00805f9b34fb';
+
+const CMD_WRITE = 179;   // 0xB3 写参数
+const CMD_READ  = 180;   // 0xB4 读参数
+const CMD_RPT   = 102;   // 0x66 设备上报
+const HEADER    = [0xA2, 0xA2, 0xA2, 0xA3];  // 帧头 3×A2 + A3
+const END_BYTE  = 0xAA;
+const MTU       = 20;    // 分包大小
+
+const TYPE_SYS  = 4;     // 系统参数
+const TYPE_EQ   = 3;     // EQ / 分频数据
+const TYPE_INFO = 5;     // 版本信息
+
+// ---------- 通道定义 ----------
+const CHANNELS = ['前左','前右','后左','后右','中置','超低','左环绕','右环绕'];
+// 音源选择只有 7 种 (APK k/q3.java + n/o2.java t0()): 0高电平 1低电平 2蓝牙 3光纤 4同轴 5播放器 6=OTG(usb_dac)
+const SELECT_SOURCES = ['高电平','低电平','蓝牙','光纤','同轴','播放器','OTG'];
+// 输入增益 8 路为混音输入通道(高电平1-4/低电平L-R/蓝牙L-R)，与音源选择不是一回事
+const INPUT_SOURCES = ['高电平1','高电平2','高电平3','高电平4','低电平L','低电平R','蓝牙L','蓝牙R'];
+const INPUT_VOL_NAMES = INPUT_SOURCES.slice(0,6);
+const OUT_NAMES = ['前左','前右','后左','后右','中置','超低','后左环绕','后右环绕'];
+
+const EQ_FREQ_LABELS = ['20','25','31','40','50','63','80','100','125','160','200','250','315','400','500','630','800','1k','1.2k','1.6k','2k','2.5k','3.1k','4k','5k','6.3k','8k','10k','12.5k','16k','20k'];
+
+// 混音源标签 (来自 APK i.a.x[] / strings.xml)
+const MIX_SOURCES = ['高电平1','高电平2','高电平3','高电平4','低电平左','低电平右',
+  '蓝牙左','蓝牙右','数字左','数字右','播放器/OTG左','播放器/OTG右',
+  'IN13','IN14','IN15','IN16','IN17','IN18','IN19','IN20','IN21','IN22','IN23','IN24'];
+// 声场可选输入源：蓝牙(左右=6/7)、OTG(左右=10/11)
+const SOUND_FIELD_SOURCES = [
+  {id:'bt',  name:'蓝牙',       l:6,  r:7},
+  {id:'otg', name:'播放器/OTG', l:10, r:11},
+];
+// 输出通道在 2D 声场中的相对方位 (x:左-右, y:后-前) —— 用于声场坐标→混音权重
+const SPK_POS = [
+  {x:-0.7,y: 0.8}, // 前左
+  {x: 0.7,y: 0.8}, // 前右
+  {x:-0.7,y:-0.6}, // 后左
+  {x: 0.7,y:-0.6}, // 后右
+  {x: 0.0,y: 0.9}, // 中置
+  {x: 0.0,y: 0.0}, // 超低 (全向)
+  {x:-0.9,y:-0.2}, // 左环绕
+  {x: 0.9,y:-0.2}, // 右环绕
+];
+// 本车实际存在的输出通道：前左/前右/后左/后右/中置（无超低、无环绕）
+// 声场只在这些通道间分配权重，其余通道保持设备原值不动
+const SF_CH = [0,1,2,3,4];
+// 原厂默认路由（居中状态），来源 j/c.java q()：
+// 左类通道只取左声道 100，右类通道只取右声道 100，中置左右各 50 = (L+R)/2
+const SF_ROUTE = [
+  {l:100, r:0},   // 0 前左
+  {l:0,   r:100}, // 1 前右
+  {l:100, r:0},   // 2 后左
+  {l:0,   r:100}, // 3 后右
+  {l:50,  r:50},  // 4 中置 (左右各半混合)
+];
+
+// ---------- 全局状态 ----------
+const S = {
+  device: null, server: null, service: null,
+  writeChar: null, notifyChar: null,
+  connected: false, syncing: false, synced: false,
+  deviceName: '',
+  // 参数缓存 (对应 APK 的 b.f / b.e 结构)
+  p: {
+    // addr 0x90  (f709a..f715g)
+    srcMode: 0, aux1: 0, master: 0, subLevel: 0, misc: [0,0,0,0],
+    // addr 0x91  输出音量 8 路 + 扩展
+    outVol: [0,0,0,0,0,0,0,0], outExt: [0,0,0,0,0,0,0,0,0,0,0,0],
+    // addr 0x92  输入源增益 8 路
+    inGain: [0,0,0,0,0,0,0,0],
+    // addr 0x96 / 0x97
+    group96: [0,0,0,0,0,0,0,0],
+    bypass: 0, soundField: 0, group97: [0,0,0,0],
+    // EQ [通道][频段] = {freq, gain, q, a, b}
+    eq: Array.from({length:8},()=>Array.from({length:31},()=>({freq:1000,gain:400,q:4,a:0,b:0}))),
+    // 通道级参数 [通道][31..]
+    chParam: Array.from({length:8},()=>Array(10).fill(0)),
+    // 混音矩阵 mix[输出通道 0..7][混音源 0..23]  值 0..100
+    mix: Array.from({length:8},()=>Array(24).fill(0)),
+    mixLoaded: false,   // 是否已从设备读到真实混音值（区分"读到的0"和"未读到的0"）
+    // 设备自身信息
+    devModel:'', devVer:'', groupCur:0,
+    groups: ['','','','','','',''],   // 索引1..6 为设备存储的调音方案名
+  },
+  curGroup: 0,  // 当前正在读取的组号(响应配对兜底)
+  rxWaiters: [], // 等待设备上报的 resolve 队列
+  ui: { ch:0, band:0, mixSrc:6, preset:0 },  // preset: 当前调用的预置组号
+  notifyBuf: [],   // 接收分包缓存
+  frameCount: 0,
+};
+
+// ---------- 工具 ----------
+const $ = id => document.getElementById(id);
+const hex = n => (n & 0xff).toString(16).toUpperCase().padStart(2,'0');
+const u8 = n => (n < 0 ? n + 256 : n) & 0xff;
+const le16 = bytes => (bytes[1]<<8) | bytes[0];
+const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+// 把任意异常转成可读文本 (Bluefy 常抛出不带 message 的对象/字符串)
+function errText(e){
+  if(e===undefined||e===null) return '未知错误(空值)';
+  if(typeof e==='string') return e;
+  if(typeof e==='object'){
+    const p=[];
+    if(e.name) p.push(e.name);
+    if(e.message) p.push(e.message);
+    if(!p.length){ try{ const j=JSON.stringify(e); if(j&&j!=='{}') p.push(j); }catch(_){} }
+    if(!p.length) p.push(String(e));
+    return p.join(': ');
+  }
+  return String(e);
+}
+
+function toast(msg, ms=2000){
+  const t=$('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),ms);
+}
+function modal(title,msg){
+  $('modalTitle').textContent=title; $('modalMsg').textContent=msg;
+  $('modal').classList.add('show');
+}
+$('modalOk').onclick=()=>$('modal').classList.remove('show');
+
+// 加载/同步时的转圈等待弹窗（无“确定”按钮，由流程结束自动关闭）
+function showLoading(title,msg){
+  $('loadingTitle').textContent=title||'正在加载配置';
+  $('loadingMsg').textContent=msg||'正在从设备读取参数，请稍候…';
+  $('loadingModal').classList.add('show');
+}
+function setLoadingMsg(msg){ const m=$('loadingMsg'); if(m) m.textContent=msg; }
+function hideLoading(){ $('loadingModal').classList.remove('show'); }
+
+function logLine(cls, text){
+  const l=$('commLog');
+  const d=document.createElement('div'); d.className=cls; d.textContent=text;
+  l.appendChild(d); l.scrollTop=l.scrollHeight;
+  if(l.childElementCount>200) l.removeChild(l.firstChild);
+}
+function rawLine(text){
+  const l=$('rawLog');
+  if(l.textContent==='等待数据…') l.textContent='';
+  const d=document.createElement('div'); d.textContent=text;
+  l.appendChild(d); l.scrollTop=l.scrollHeight;
+  if(l.childElementCount>100) l.removeChild(l.firstChild);
+}
+
+// ---------- 帧构建 / 解析 ----------
+/** 构建发送帧: A2 A2 A3 | cmd | h | group(i) | type | addr1 | addr2 | j | k | len lo | len hi | payload | xor | AA
+ *  group = 原 App f4358i，位于 bArr[6]；方案名读取/调用时用它传组号，不能放进 addr2。 */
+function buildFrame(cmd, type, addr1, addr2, payload, group=0){
+  payload = payload || [];
+  const len = payload.length;
+  const total = len + 16;
+  const f = new Uint8Array(total);
+  f.set(HEADER,0);
+  f[4]=cmd; f[5]=1; f[6]=group&0xff; f[7]=type; f[8]=addr1; f[9]=addr2;
+  f[10]=0; f[11]=0;
+  f[12]=len & 0xff; f[13]=(len>>8)&0xff;
+  for(let i=0;i<len;i++) f[14+i]=u8(payload[i]);
+  // xor: cmd(索引4) ^ frame[5..len+13]
+  let x = f[4];
+  for(let i=0;i<len+9;i++) x ^= f[5+i];
+  f[len+14]=u8(x);
+  f[len+15]=END_BYTE;
+  return f;
+}
+
+/** 解析接收帧（去掉 A2A2A3 头后从 cmd 开始），返回 {cmd,type,addr1,addr2,len,payload} 或 null */
+function parseFrame(f){
+  if(f.length < 12) return null;
+  const len = le16([f[8],f[9]]);
+  if(len < 0 || len > 800 || f.length < len+12) return null;
+  // 校验
+  let x=f[0]; for(let i=0;i<len+9;i++) x^=f[1+i];
+  if(f[len+10]!==u8(x)) return null;
+  if(f[len+11]!==END_BYTE) return null;
+  const payload=[];
+  for(let i=0;i<len;i++) payload.push(f[10+i]);
+  return {cmd:f[0],h:f[1],group:f[2],type:f[3],addr1:f[4],addr2:f[5],j:f[6],k:f[7],len,payload};
+}
+
+// ---------- BLE 通信 ----------
+async function sendFrame(frame){
+  if(!S.writeChar) throw new Error('未连接');
+  const ch=S.writeChar;
+  for(let off=0; off<frame.length; off+=MTU){
+    const chunk = frame.slice(off, off+MTU);
+    try{
+      await ch.writeValue(chunk);
+    }catch(e){
+      // Bluefy(iOS) 对 write-with-response 支持不稳定，回退到无响应写入
+      if(typeof ch.writeValueWithoutResponse==='function'){
+        try{ await ch.writeValueWithoutResponse(chunk); }
+        catch(e2){ throw new Error(errText(e)+' | 回退写入失败: '+errText(e2)); }
+      } else {
+        throw new Error(errText(e));
+      }
+    }
+    if(frame.length>MTU) await delay(80);
+  }
+  logLine('tx','TX '+Array.from(frame).map(hex).join(' '));
+}
+const delay = ms => new Promise(r=>setTimeout(r,ms));
+
+async function send(cmd,type,a1,a2,payload,group=0){
+  await sendFrame(buildFrame(cmd,type,a1,a2,payload,group));
+}
+
+// 原 App 是"发一条 → 等设备上报 → 再发下一条"的队列机制（见 APK case2 handler）。
+// 连续快速发多条命令会让设备来不及处理、无上报。这里复刻该节奏，并按命令匹配上报，
+// 避免 6 个方案名请求被其它 RPT 抢答导致名称错位/丢失。
+async function sendWait(cmd,type,a1,a2,payload,timeout=900,group=0){
+  let waiter=null;
+  const p=new Promise(resolve=>{
+    waiter={
+      type, addr1:a1, addr2:a2, group,
+      // 方案名读取：组号在 bArr[6](group)，回包若不带组号用它兜底
+      expectGroup:(type===TYPE_SYS && a1===0x86 && group>=1 && group<=6) ? group : 0,
+      resolve
+    };
+    waiter.timer=setTimeout(()=>{
+      const i=S.rxWaiters.indexOf(waiter);
+      if(i>=0) S.rxWaiters.splice(i,1);
+      waiter.resolve(false);
+    },timeout);
+  });
+  // 先登记等待，再发送，避免设备在写入期间就上报而错过
+  S.rxWaiters.push(waiter);
+  try{
+    await send(cmd,type,a1,a2,payload,group);
+  }catch(e){
+    const i=S.rxWaiters.indexOf(waiter);
+    if(i>=0) S.rxWaiters.splice(i,1);
+    clearTimeout(waiter.timer);
+    throw e;
+  }
+  return await p;
+}
+
+// 用收到的 RPT 匹配一条待应答命令；返回匹配到的 waiter（已出队）
+function takeWaiter(r){
+  if(!S.rxWaiters.length) return null;
+  // 优先精确匹配 type + addr1 + 组号(group) + addr2
+  let i=S.rxWaiters.findIndex(w=>w.type===r.type && w.addr1===r.addr1 &&
+    (w.group||0)===(r.group||0) && w.addr2===r.addr2);
+  // 方案名读取：回包组号常为0而请求带组号，按 type+addr1 匹配最早一条，再由 expectGroup 兜底
+  if(i<0 && !(r.type===TYPE_SYS && r.addr1===0x86))
+    i=S.rxWaiters.findIndex(w=>w.type===r.type && w.addr1===r.addr1 && w.addr2===r.addr2);
+  if(i<0) i=S.rxWaiters.findIndex(w=>w.type===r.type && w.addr1===r.addr1);
+  if(i<0) return null;
+  const [w]=S.rxWaiters.splice(i,1);
+  clearTimeout(w.timer);
+  w.resolve(true);
+  return w;
+}
+
+// ---------- 接收处理 ----------
+function onNotify(event){
+  const v = event.target.value;      // DataView
+  const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  rawLine('RX '+Array.from(bytes).map(hex).join(' '));
+  logLine('rx','RX 收到 '+bytes.length+' 字节');
+  for(const b of bytes) S.notifyBuf.push(b);
+  // 等完整帧解析出来后再唤醒对应命令，避免分包误触发
+  parseNotifyBuffer();
+}
+
+function parseNotifyBuffer(){
+  let guard=0;
+  while(S.notifyBuf.length>=4 && guard++<50){
+    // 找帧头 A2 A2 A2 A3 (4字节)
+    let start=-1;
+    for(let i=0;i<=S.notifyBuf.length-4;i++){
+      if(S.notifyBuf[i]===0xA2&&S.notifyBuf[i+1]===0xA2&&
+         S.notifyBuf[i+2]===0xA2&&S.notifyBuf[i+3]===0xA3){start=i;break;}
+    }
+    if(start<0){
+      logLine('er','上报数据无帧头，已丢弃: '+S.notifyBuf.slice(0,16).map(hex).join(' '));
+      S.notifyBuf.length=0; return;
+    }
+    if(start>0) S.notifyBuf.splice(0,start);
+    // buf[0..3]=头, buf[4]=cmd, buf[12..13]=len
+    if(S.notifyBuf.length<14) return;
+    const len = le16([S.notifyBuf[12],S.notifyBuf[13]]);
+    if(len>800) { S.notifyBuf.splice(0,4); return; }
+    // 完整帧长 = 4(头) + len + 12(body) = len+16
+    const need = len+16;
+    if(S.notifyBuf.length < need) return;  // 等待后续分包
+    const frame = S.notifyBuf.slice(0, need);
+    S.notifyBuf.splice(0, need);
+    // body 从 cmd 开始（去掉4字节头）
+    const body = frame.slice(4);
+    const parsed = parseFrame(body);
+    rawLine('RX '+Array.from(frame).map(hex).join(' '));
+    if(parsed){
+      const w=takeWaiter(parsed);
+      // 方案名回包若没带组号(bArr[6])，用请求时的组号补齐，避免名称错位
+      if(w && w.expectGroup && !(parsed.group>=1 && parsed.group<=6)){
+        parsed.group=w.expectGroup;
+      }
+      handleRpt(parsed);
+    }
+    else logLine('er','校验失败，丢弃帧 len='+len);
+  }
+}
+
+// ---------- 处理设备上报 ----------
+function handleRpt(r){
+  if(r.cmd!==CMD_RPT) return;
+  const P=r.payload;
+  if(r.type===TYPE_SYS){
+    switch(r.addr1){
+      case 0x90: parse90(P); break;
+      case 0x91: parse91(P); break;
+      case 0x92: parse92(P); break;
+      case 0x96: parse96(P); break;
+      case 0x97: parse97(P); break;
+      case 0x86: parse86(r.group, P); break;  // 方案名称，组号在 bArr[6](group)
+      case 0x88: parse88(P); break;           // 设备型号字符串
+    }
+    logLine('rx',`RPT SYS addr=0x${hex(r.addr1)} len=${r.len}`);
+  } else if(r.type===TYPE_EQ){
+    if(r.addr2>=31){
+      S.p.chParam[r.addr1][r.addr2-31]=P;
+    } else {
+      for(let b=0;b<Math.floor(P.length/8) && b<31;b++){
+        const o=b*8;
+        S.p.eq[r.addr1][b]={freq:le16([P[o],P[o+1]]),gain:le16([P[o+2],P[o+3]]),
+          q:le16([P[o+4],P[o+5]]),a:P[o+6],b:P[o+7]};
+      }
+      // 同一整包尾部含 24 个混音值 (EQ 31*8=248, 分频16, 混音从 264 起)
+      // 混音项 0..16 位于 P[264..280]，其余按设备实际布局
+      if(P.length>=281){
+        S.p.mixLoaded=true;
+        for(let m=0;m<17;m++) S.p.mix[r.addr1][m]=P[264+m];
+        // 项17=F(281), 项18/19=G(282/283 低高), 项20/21=H(284/285), 项22=D(286),项23=E(287)
+        S.p.mix[r.addr1][17]=P[281];
+        S.p.mix[r.addr1][18]=P[282]; S.p.mix[r.addr1][19]=P[283];
+        S.p.mix[r.addr1][20]=P[284]; S.p.mix[r.addr1][21]=P[285];
+        S.p.mix[r.addr1][22]=P[286]; S.p.mix[r.addr1][23]=P[287];
+      }
+      logLine('rx',`RPT EQ ch=${r.addr1+1} band-base=${r.addr2} len=${r.len}`);
+    }
+    renderEq(); updateEqInfo(); renderSoundField();
+  } else if(r.type===TYPE_INFO){
+    parseInfo(r.addr1,P);
+  }
+}
+
+function parse90(P){
+  if(P.length<8) return;
+  S.p.srcMode=P[0]; S.p.aux1=P[1]; S.p.master=le16([P[2],P[3]]); S.p.subLevel=P[4];
+  S.p.misc=[P[5],P[6],P[7],0];
+  S.p.groupCur=S.p.master;  // f711c = 当前音效组号
+  renderSysParams(); renderSources(); renderHome();
+}
+function parse91(P){
+  if(P.length<8) return;
+  for(let i=0;i<8;i++) S.p.outVol[i]=P[i];
+  for(let i=0;i<Math.min(12,Math.floor((P.length-8)/2));i++) S.p.outExt[i]=le16([P[8+i*2],P[9+i*2]]);
+  renderOutputVol();
+}
+function parse92(P){
+  if(P.length<8) return;
+  for(let i=0;i<8;i++) S.p.inGain[i]=P[i];
+  renderInputGain(); renderInputVolume();
+}
+function parse96(P){
+  for(let i=0;i<8;i++) S.p.group96[i]=P[i]||0;
+}
+function parse97(P){
+  if(P.length<4) return;
+  S.p.bypass=P[0]; S.p.soundField=P[1]; S.p.group97=[P[2],P[3],P[4]||0,P[5]||0];
+  renderToggles();
+}
+// GBK 解码（浏览器 TextDecoder 支持 gbk）
+function gbkDecode(bytes){
+  try{ return new TextDecoder('gbk').decode(new Uint8Array(bytes)); }
+  catch(e){ return bytes.map(b=>String.fromCharCode(b)).join(''); }
+}
+// 设备型号字符串 (addr 0x88): payload[0..] 为型号, 如 DSP-F680-MK1-V3.3
+function parse88(P){
+  const s=gbkDecode(P).replace(/\0/g,'').trim();
+  if(s){ S.p.devModel=s; $('infoModel').textContent=s; logLine('sys','设备型号: '+s); }
+}
+// 调音方案名称 (addr 0x86, i=组号): 原 App 用 16 字节 int 数组存 GBK 名称，
+// 解析时会跳过 0 字节再拼成字符串（见 APK k/b4.java），这里保持一致。
+function parse86(grp,P){
+  const g = (grp>=1&&grp<=6) ? grp : S.curGroup;
+  if(g<1||g>6) return;
+  const bytes=[];
+  for(let i=0;i<16;i++){
+    const b=P[i]||0;
+    if(b!==0) bytes.push(b);
+  }
+  let s=gbkDecode(bytes).replace(/\0/g,'').replace(/[\x00-\x1f\x7f]/g,'').trim();
+  S.p.groups[g]=s || ('预置 '+g);
+  logLine('sys',`方案${g}: ${S.p.groups[g]} (grp=${grp} raw ${P.slice(0,16).map(hex).join(' ')})`);
+  renderHome();
+}
+function parseInfo(a1,P){
+  if(P.length>0 && a1===0x30){
+    const str=gbkDecode(P).replace(/\0/g,'').trim();
+    if(str){ S.p.devVer=str; $('infoVer').textContent=str; logLine('sys','版本: '+str); }
+  }
+}
+
+// ---------- 连接 / 同步 ----------
+let connectingFlag=false;
+async function connect(showAll=false){
+  if(connectingFlag) return;
+  if(!navigator.bluetooth){
+    modal('浏览器不支持','当前浏览器不支持 Web Bluetooth。请安装并使用 <b>Bluefy</b> 浏览器（iOS），或桌面 Chrome / Edge。');
+    return;
+  }
+  connectingFlag=true;
+  setStatus('connecting','连接中…');
+  logLine('sys',showAll?'正在扫描蓝牙设备（显示全部）…':'正在扫描蓝牙设备（仅显示 DSP）…');
+  try{
+    let dev;
+    if(showAll){
+      // 手动兜底：列出所有设备，连接时仍会校验服务 UUID，选错设备会被拒绝
+      dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[UUID_SERVICE]});
+    }else{
+      // 默认按广播名前缀过滤，避免 Bluefy 选择器里出现无关蓝牙设备
+      try{
+        dev = await navigator.bluetooth.requestDevice({
+          filters:[{namePrefix:'DSP'}], optionalServices:[UUID_SERVICE]
+        });
+      }catch(e){
+        // 用户取消 / 列表为空时不要自动弹第二次，交给“显示全部设备”入口
+        if(e && e.name==='NotFoundError') throw e;
+        // 某些浏览器不支持 namePrefix，退回列出全部设备
+        if(e.name==='TypeError' || /filter|option/i.test(errText(e)||'')){
+          dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[UUID_SERVICE]});
+        } else throw e;
+      }
+    }
+    S.device=dev; S.deviceName=dev.name||'未知设备';
+    dev.addEventListener('gattserverdisconnected',onDisconnected);
+    logLine('sys','已选择: '+S.deviceName+' , 正在连接 GATT…');
+    setStatus('connecting','正在连接…');
+    S.server=await dev.gatt.connect();
+    let service;
+    try{
+      service = await S.server.getPrimaryService(UUID_SERVICE);
+    }catch(e){
+      modal('设备不匹配',
+        '已连接到「'+S.deviceName+'」，但它没有提供 DSP-F68 的服务（'+UUID_SERVICE+'）。<br>'+
+        '请选择名称里同时含 <b>DSP</b> 和 <b>F68</b> 的设备。若列表中看不到，请确认设备已通电且未被原厂 App 占用。');
+      try{ await dev.gatt.disconnect(); }catch(_){}
+      throw e;
+    }
+    S.service=service;
+    S.writeChar=await S.service.getCharacteristic(UUID_WRITE);
+    S.notifyChar=await S.service.getCharacteristic(UUID_NOTIFY);
+    await S.notifyChar.startNotifications();
+    S.notifyChar.addEventListener('characteristicvaluechanged',onNotify);
+    S.connected=true;
+    setStatus('on','已连接');
+    $('infoName').textContent=S.deviceName;
+    $('infoState').textContent='已连接';
+    toast('连接成功，开始同步数据');
+    await syncAll();
+  }catch(err){
+    const et=errText(err);
+    logLine('er','连接失败: '+et);
+    setStatus('off','连接失败');
+    let msg;
+    if(err && err.name==='NotFoundError') msg='未选择设备或已取消。若过滤后的列表里没有设备，请确认设备已通电、手机蓝牙已开、原厂 App 已断开，或点“显示全部设备”手动选择。';
+    else if(err && err.name==='SecurityError') msg='蓝牙权限被拒绝，请在 Bluefy / iOS 设置中允许蓝牙访问后重试。';
+    else if(/service|characteristic/i.test(et)) msg='选中的设备不是 DSP-F68，或设备服务暂不可用，请重新选择。';
+    else msg=et;
+    modal('连接失败', msg);
+  }finally{
+    connectingFlag=false;
+  }
+}
+
+async function syncAll(){
+  if(!S.connected) { toast('请先连接设备'); return; }
+  S.syncing=true; S.synced=false;
+  $('infoSync').textContent='同步中…';
+  logLine('sys','开始同步参数…');
+  showLoading('正在加载配置','正在从设备读取参数，请稍候…');
+  let ok=0, fail=0, done=0;
+  const TOTAL=21; // 设备型号/版本/增益/主设置/输出 + 8×EQ混音 + 6×方案名 + 开关/方案组
+  // 逐条执行：单条命令失败不阻断其它参数读取，便于定位到底哪条命令有问题
+  const step = async (label, fn)=>{
+    done++;
+    setLoadingMsg('正在读取（'+done+'/'+TOTAL+'）：'+label);
+    try{ const got=await fn(); ok++; logLine('sys','✓ '+label+(got===false?' (无应答)':'')); }
+    catch(e){ fail++; logLine('er','✗ '+label+' 失败: '+errText(e)); }
+  };
+  try{
+    // 连接后初始化序列 (来自原 App)，每条都等设备上报后再发下一条
+    await step('设备型号',      ()=>sendWait(CMD_READ,TYPE_SYS,0x88,119,[]));
+    await step('固件版本',      ()=>sendWait(CMD_READ,TYPE_INFO,48,0,[0,0,0,0,0,0,0,0]));
+    await step('输入源增益',    ()=>sendWait(CMD_READ,TYPE_SYS,0x92,0,[0,0,0,0,0,0,0,0]));
+    await step('主设置',        ()=>sendWait(CMD_READ,TYPE_SYS,0x90,0,[0,0,0,0,0,0,0,0]));
+    await step('输出音量',      ()=>sendWait(CMD_READ,TYPE_SYS,0x91,0,[]));
+    for(let ch=0;ch<8;ch++){
+      await step('EQ/混音 CH'+(ch+1), ()=>sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0]));
+    }
+    // 设备内存储的 6 个调音方案名称：组号在 bArr[6](group)，addr2=0（见原 App EmployService case2）
+    for(let g=1;g<=6;g++){
+      await step('方案'+g+'名称', async()=>{
+        S.curGroup=g;
+        return await sendWait(CMD_READ,TYPE_SYS,0x86,0,[],900,g);
+      });
+    }
+    await step('系统开关',      ()=>sendWait(CMD_READ,TYPE_SYS,0x97,0,[]));
+    await step('方案组',        ()=>sendWait(CMD_READ,TYPE_SYS,0x96,0,[]));
+    await delay(200); // 等最后几包设备上报处理完
+    try{ renderAll(); }catch(e){ logLine('er','界面渲染异常: '+errText(e)); }
+    S.synced = ok>0;
+    if(fail===0){
+      $('infoSync').textContent='同步完成';
+      logLine('sys',`参数同步完成 (${ok}/${ok})`);
+      toast('数据同步完成');
+    }else{
+      $('infoSync').textContent=`部分同步 ${ok}/${ok+fail}`;
+      logLine('er',`同步结束: ${ok} 项成功, ${fail} 项失败`);
+      toast(`同步完成 ${ok} 项，${fail} 项失败（详见通信日志）`,3500);
+    }
+  }finally{ hideLoading(); S.syncing=false; }
+}
+
+function disconnect(){
+  if(S.device && S.device.gatt.connected) S.device.gatt.disconnect();
+  onDisconnected();
+}
+function onDisconnected(){
+  S.connected=false; S.writeChar=null; S.notifyChar=null; S.synced=false;
+  S.p.mixLoaded=false;  // 断开后回到预测值显示
+  setStatus('off','未连接');
+  $('infoState').textContent='未连接';
+  $('infoSync').textContent='–';
+  logLine('sys','已断开');
+}
+
+function setStatus(kind,txt){
+  $('statusTxt').textContent=txt;
+  const dot=$('statusDot'); dot.className='dot';
+  if(kind==='on') dot.classList.add('on');
+  else if(kind==='connecting') dot.classList.add('warn');
+}
+
+// ---------- 参数写入 ----------
+async function write90(){
+  const P=[S.p.srcMode, S.p.aux1, S.p.master&0xff,(S.p.master>>8)&0xff, S.p.subLevel,
+           ...S.p.misc.slice(0,3)];
+  await send(CMD_WRITE,TYPE_SYS,0x90,0,P);
+  toast('主设置已写入');
+}
+
+// 复刻 APK k/a4.java 的“recall”：临时把 f713e 置 0，逐通道从预置组读取 EQ，再恢复主设置
+async function recallPreset(g){
+  if(!S.connected){toast('请先连接设备');return;}
+  if(g<1||g>6) return;
+  const vals=[S.p.srcMode,S.p.aux1,S.p.master&0xff,(S.p.master>>8)&0xff,S.p.subLevel,
+              S.p.misc[0]||0,S.p.misc[1]||0,S.p.misc[2]||0];
+  showLoading('正在调用配置','正在切换到预置方案 '+g+'，请稍候…');
+  try{
+    await send(CMD_WRITE,TYPE_SYS,0x90,0,[vals[0],vals[1],vals[2],vals[3],vals[4],0,vals[6],vals[7]]);
+    for(let ch=0;ch<8;ch++){
+      setLoadingMsg('正在读取方案 '+g+' 的 EQ（'+(ch+1)+'/8 通道）…');
+      await sendWait(CMD_READ,TYPE_EQ,ch,g,[]);
+    }
+    setLoadingMsg('正在恢复主设置…');
+    await send(CMD_WRITE,TYPE_SYS,0x90,0,vals);
+    S.ui.preset=g;
+    renderHome(); renderSoundField();
+    toast('已调用方案 '+g);
+  }catch(e){
+    toast('切换失败: '+errText(e));
+  }finally{
+    hideLoading();
+  }
+}
+async function write91(){
+  await send(CMD_WRITE,TYPE_SYS,0x91,0,S.p.outVol.slice(0,8));
+  toast('输出音量已写入');
+}
+async function write92(){
+  await send(CMD_WRITE,TYPE_SYS,0x92,0,S.p.inGain.slice(0,8));
+  toast('输入源增益已写入');
+}
+async function write97(){
+  await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1]]);
+}
+async function writeEqBand(ch,band){
+  const e=S.p.eq[ch][band];
+  const P=[e.freq&0xff,(e.freq>>8)&0xff, e.gain&0xff,(e.gain>>8)&0xff,
+           e.q&0xff,(e.q>>8)&0xff, e.a&0xff, e.b&0xff];
+  await send(CMD_WRITE,TYPE_EQ,ch,band,P);
+  toast(`写入 CH${ch+1} 第${band+1}段`);
+}
+async function readEqBand(ch,band){
+  await send(CMD_READ,TYPE_EQ,ch,band,[0,0,0,0,0,0,0,0]);
+  toast(`读取 CH${ch+1} 第${band+1}段`);
+}
+
+// 写入某输出通道的混音矩阵字节 (idx33=项0-7, idx34=项8-15)
+// 复刻 APK h/c/c/d/e.java case 33/34 的打包: 每项1字节, u8 值 0..100
+async function writeMixGroup(ch, idx){
+  const m=S.p.mix[ch];
+  let P;
+  if(idx===33)      P=[m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7]];
+  else if(idx===34) P=[m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]];
+  else if(idx===35) P=[m[16],m[17],m[18],m[19],m[20],m[21],m[22],m[23]];
+  else return;
+  await send(CMD_WRITE,TYPE_EQ,ch,idx,P.map(u8));
+}
+
+// 声场调节：按原厂路由写入某个源的左右声道混音值
+// srcL/srcR 为混音项索引；L 项和 R 项写不同的值（左/右通道单声道，中置各半）
+// 超低/环绕通道不写入，保持设备原有混音值
+async function applySoundField(srcL,srcR,vals){
+  if(!S.connected){toast('请先连接设备');return;}
+  const changed33=[],changed34=[];
+  for(const ch of SF_CH){
+    const v=vals[ch]||{l:0,r:0};
+    const lv=clamp(Math.round(v.l),0,100), rv=clamp(Math.round(v.r),0,100);
+    S.p.mix[ch][srcL]=lv;
+    S.p.mix[ch][srcR]=rv;
+    if(srcL<8||srcR<8) changed33.push(ch);
+    if(srcL>=8||srcR>=8) changed34.push(ch);
+  }
+  // 逐通道发送受影响的组
+  for(const ch of changed33) await writeMixGroup(ch,33);
+  for(const ch of changed34) await writeMixGroup(ch,34);
+  renderSoundField();
+  toast('声场已写入设备');
+}
+
+// ---------- 首页设备概览 ----------
+const SRC_NAMES = SELECT_SOURCES;
+function renderHome(){
+  const model=$('infoModel'); if(!model) return;
+  model.textContent=S.p.devModel||'–';
+  const ver=$('infoVer'); if(ver) ver.textContent=S.p.devVer||'–';
+  // 当前音源
+  const srcName=SRC_NAMES[S.p.srcMode]||('音源'+S.p.srcMode);
+  const cur=$('homeSrc'); if(cur) cur.textContent=srcName;
+  // 主音源衰减比例 (0x97 的 S 字段) / 当前方案号
+  const mv=$('homeMaster'); if(mv) mv.textContent=S.p.soundField;
+  const sub=$('homeSub'); if(sub) sub.textContent=S.p.groupCur;
+  // 输出音量摘要
+  const ov=$('homeOutVol');
+  if(ov) ov.textContent=S.p.outVol.slice(0,8).map(v=>v).join(' / ');
+  // 调音方案列表
+  const box=$('homeGroups');
+  if(box){
+    if(!box.childElementCount){
+      box.innerHTML=Array.from({length:6},(_,i)=>
+        `<div class="preset" data-g="${i+1}"><span class="ic">${i+1}</span><span class="nm" id="grpName${i+1}">预置 ${i+1}</span></div>`
+      ).join('');
+    }
+    for(let g=1;g<=6;g++){
+      const nm=$('grpName'+g);
+      if(nm) nm.textContent=S.p.groups[g]||('预置 '+g);
+      const cell=box.querySelector('.preset[data-g="'+g+'"]');
+      if(cell) cell.classList.toggle('active', S.ui.preset===g);
+    }
+  }
+}
+
+// ---------- 声场调节 ----------
+let SF = { x:0, y:0, src:'bt' };  // x:-1左..1右, y:-1后..1前
+
+// 由声场坐标计算各通道的 L/R 混音值（0..100），复刻原厂路由语义：
+//   居中 = 原厂默认（左通道 L=100，右通道 R=100，中置 L=R=50）
+//   偏移 = 以原厂默认为满值，靠近的通道保持，远离的按距离衰减
+//   L 项与 R 项分别写不同值，保留立体声骨架；超低/环绕不参与
+function sfMix(x,y){
+  const dist=(p,px,py)=>{ const dx=px-p.x, dy=py-p.y; return 1/(1+3.2*(dx*dx+dy*dy)); };
+  const out = new Array(8).fill(null);
+  for(const ch of SF_CH){
+    const p=SPK_POS[ch];
+    const g=clamp(dist(p,x,y)/dist(p,0,0),0,1);  // 居中时恰为 1 → 原厂满值
+    const r=SF_ROUTE[ch];
+    out[ch]={ l:Math.round(r.l*g), r:Math.round(r.r*g) };
+  }
+  return out;
+}
+
+function renderSoundField(){
+  const sx=$('sfX'); if(!sx) return;
+  // 源选择按钮高亮
+  document.querySelectorAll('#sfSrcBtns .sf-src').forEach(b=>b.classList.toggle('on',b.dataset.src===SF.src));
+  document.querySelectorAll('#sfQuick button').forEach(b=>
+    b.classList.toggle('on',parseFloat(b.dataset.x)===SF.x && parseFloat(b.dataset.y)===SF.y));
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  // 同步滑块位置（快捷按钮/回中改变坐标时同步显示）
+  const sy=$('sfY');
+  sx.value=Math.round(SF.x*100); sy.value=Math.round(SF.y*100);
+  // 坐标文本
+  const lr = Math.abs(SF.x)<0.08?'居中':(SF.x<0?'左 '+Math.round(-SF.x*100)+'%':'右 '+Math.round(SF.x*100)+'%');
+  const fb = Math.abs(SF.y)<0.08?'居中':(SF.y<0?'后 '+Math.round(-SF.y*100)+'%':'前 '+Math.round(SF.y*100)+'%');
+  $('sfPos').textContent=`左右 ${lr} · 前后 ${fb}`;
+  $('sfXVal').textContent=lr;
+  $('sfYVal').textContent=fb;
+  $('sfSrcLbl').textContent=src.name+' (项'+src.l+'/'+src.r+')';
+  // 各通道 L/R 混音值（只显示本车实际存在的通道）
+  const w=sfMix(SF.x,SF.y);
+  const box=$('sfWeights');
+  if(!box.childElementCount){
+    box.innerHTML=SF_CH.map(ch=>
+      `<div class="sf-w"><span class="n">${OUT_NAMES[ch]}</span><div class="bar"><i id="sfw${ch}"></i></div><span class="v" id="sfv${ch}">–</span></div>`
+    ).join('');
+  }
+  SF_CH.forEach(ch=>{
+    const v=w[ch];
+    const bar=$('sfw'+ch), val=$('sfv'+ch);
+    // 已同步则用设备实际混音值；未同步/未连接时用算法预测值，避免显示全 0
+    const lv=S.p.mix[ch][src.l], rv=S.p.mix[ch][src.r];
+    const loaded=S.p.mixLoaded && lv!==undefined && rv!==undefined;
+    const l=loaded?lv:v.l, r=loaded?rv:v.r;
+    if(bar) bar.style.width=Math.round(Math.max(l,r))+'%';
+    if(val) val.textContent=`L${l} · R${r}`;
+  });
+}
+
+// ---------- 渲染 ----------
+function renderAll(){ renderHome();renderSources();renderSysParams();renderSoundField(); }
+
+function renderSources(){
+  const s=$('sourceSelect');
+  if(!s) return;
+  if(!s.options.length){
+    SELECT_SOURCES.forEach((n,i)=>{
+      const o=document.createElement('option'); o.value=String(i); o.textContent=n;
+      s.appendChild(o);
+    });
+    s.addEventListener('change',async()=>{
+      if(!S.connected){ toast('请先连接设备'); s.value=String(S.p.srcMode); return; }
+      const old=S.p.srcMode;
+      S.p.srcMode=parseInt(s.value,10);
+      try{ await write90(); }
+      catch(e){ S.p.srcMode=old; s.value=String(old); toast('写入失败: '+errText(e)); }
+    });
+  }
+  s.value=String(S.p.srcMode);
+}
+
+function sliderRows(containerId, names, values, onChange){
+  const c=$(containerId);
+  if(!c) return;
+  if(!c.childElementCount){
+    names.forEach((n,i)=>{
+      const row=document.createElement('div'); row.className='slider-row';
+      row.innerHTML=`<div class="slider-head"><span class="name">${n}</span><span class="val" id="${containerId}_v${i}">0</span></div>
+        <input type="range" min="0" max="100" value="0" id="${containerId}_s${i}">`;
+      c.appendChild(row);
+      const sl=$(`${containerId}_s${i}`);
+      sl.addEventListener('input',()=>{ $(`${containerId}_v${i}`).textContent=sl.value; });
+      sl.addEventListener('change',()=>onChange(i,parseInt(sl.value)));
+    });
+  }
+  names.forEach((n,i)=>{ const sl=$(`${containerId}_s${i}`); sl.value=values[i]; $(`${containerId}_v${i}`).textContent=values[i]; });
+}
+
+function renderInputVolume(){
+  // 音源页的 6 路输入源音量，与"输出"页的输入源增益组共用 inGain 数据
+  sliderRows('inputVolRows',INPUT_VOL_NAMES,S.p.inGain.slice(0,6),async(i,v)=>{
+    if(!S.connected){toast('请先连接设备');return;}
+    S.p.inGain[i]=v; try{await write92();}catch(e){toast('写入失败');}
+  });
+}
+function renderOutputVol(){
+  sliderRows('outputVolRows',OUT_NAMES,S.p.outVol,async(i,v)=>{
+    if(!S.connected){toast('请先连接设备');return;}
+    S.p.outVol[i]=v; try{await write91();}catch(e){toast('写入失败');}
+  });
+}
+function renderInputGain(){
+  sliderRows('inputGainRows',INPUT_SOURCES,S.p.inGain,async(i,v)=>{
+    if(!S.connected){toast('请先连接设备');return;}
+    S.p.inGain[i]=v; try{await write92();}catch(e){toast('写入失败');}
+  });
+}
+
+function renderSysParams(){
+  const c=$('masterBox');
+  if(!c || !c.childElementCount){
+    if(!c) return;
+    c.innerHTML=`
+      <div class="slider-row"><div class="slider-head"><span class="name">主音量</span><span class="val" id="pv_master">0</span></div>
+        <input type="range" id="ps_master" min="0" max="132" value="0"></div>`;
+    $('ps_master').addEventListener('change',async e=>{
+      const old=S.p.master; S.p.master=parseInt(e.target.value,10);
+      if(S.connected){
+        try{ await write90(); }
+        catch(err){ S.p.master=old; $('ps_master').value=old; toast('写入失败: '+errText(err)); }
+      }
+    });
+    $('ps_master').addEventListener('input',e=>$('pv_master').textContent=(parseInt(e.target.value,10)/2).toFixed(1));
+  }
+  $('ps_master').value=S.p.master; $('pv_master').textContent=(S.p.master/2).toFixed(1);
+}
+
+function renderToggles(){
+  const sw=$('swBypass');
+  if(sw) sw.classList.toggle('on', S.p.bypass===1);
+  const mc=$('miscParams');
+  if(!mc) return;
+  if(!mc.childElementCount){
+    mc.innerHTML=`
+      <div class="slider-row"><div class="slider-head"><span class="name">声场模式</span><span class="val" id="pv_field">0</span></div>
+        <input type="range" id="ps_field" min="0" max="100" value="0"></div>`;
+    $('ps_field').addEventListener('input',e=>$('pv_field').textContent=e.target.value);
+    $('ps_field').addEventListener('change',async e=>{S.p.soundField=parseInt(e.target.value);if(S.connected)try{await write97()}catch(err){}});
+  }
+  $('ps_field').value=S.p.soundField; $('pv_field').textContent=S.p.soundField;
+}
+
+function renderEqChips(){
+  const c=$('eqChips');
+  if(!c) return;  // EQ 界面已移除
+  if(!c.childElementCount){
+    CHANNELS.forEach((n,i)=>{
+      const b=document.createElement('button'); b.className='chip'; b.textContent=n;
+      b.onclick=()=>{S.ui.ch=i;renderEqChips();renderEq();updateEqInfo();};
+      c.appendChild(b);
+    });
+  }
+  Array.from(c.children).forEach((b,i)=>b.classList.toggle('active',S.ui.ch===i));
+}
+
+function renderEq(){
+  const bars=$('eqBars'), labels=$('eqLabels');
+  if(!bars || !labels) return;  // EQ 界面已移除，仅保留数据解析
+  renderEqChips();
+  if(!bars.childElementCount){
+    for(let i=0;i<31;i++){
+      const col=document.createElement('div'); col.className='eq-col'; col.dataset.i=i;
+      col.innerHTML='<div class="bar"></div>';
+      // 点击选择频段
+      col.addEventListener('click',()=>{S.ui.band=i;renderEq();updateEqInfo();});
+      // 拖拽调整增益
+      let dragging=false,startY=0,startGain=400;
+      col.addEventListener('pointerdown',ev=>{
+        dragging=true;startY=ev.clientY;startGain=S.p.eq[S.ui.ch][i].gain;
+        S.ui.band=i; col.setPointerCapture(ev.pointerId);
+      });
+      col.addEventListener('pointermove',ev=>{
+        if(!dragging)return;
+        const dy=startY-ev.clientY;
+        const g=clamp(Math.round(startGain+dy*4),0,800);
+        S.p.eq[S.ui.ch][i].gain=g;
+        renderEq();updateEqInfo();
+      });
+      col.addEventListener('pointerup',async ev=>{ if(dragging){dragging=false;
+        if(S.connected)try{await writeEqBand(S.ui.ch,i);}catch(e){}
+      }});
+      bars.appendChild(col);
+      const lb=document.createElement('span'); lb.textContent=EQ_FREQ_LABELS[i]; labels.appendChild(lb);
+    }
+  }
+  Array.from(bars.children).forEach((col,i)=>{
+    const e=S.p.eq[S.ui.ch][i];
+    const bar=col.firstElementChild;
+    const ratio=clamp((e.gain-400)/400,-1,1);
+    const h=Math.max(2,Math.abs(ratio)*90);
+    bar.style.height=h+'px';
+    bar.classList.toggle('neg',ratio<0);
+    col.style.opacity = (i===S.ui.band)?'1':'0.78';
+  });
+}
+
+function updateEqInfo(){
+  const e=S.p.eq[S.ui.ch][S.ui.band];
+  if(!$('eqBandIdx')) return;  // EQ 界面已移除
+  $('eqBandIdx').textContent=S.ui.ch+1+' / '+(S.ui.band+1);
+  $('eqFreq').textContent=e.freq;
+  $('eqGain').textContent=(e.gain-400);
+  $('eqQ').textContent=e.q;
+  $('freqSlider').value=e.freq; $('freqVal').textContent=e.freq;
+  $('gainSlider').value=e.gain; $('gainVal').textContent=(e.gain-400);
+  $('qSlider').value=e.q; $('qVal').textContent=e.q;
+}
+
+// ---------- 事件绑定 ----------
+$('homeGroups').addEventListener('click',e=>{
+  const cell=e.target.closest('.preset[data-g]'); if(!cell)return;
+  recallPreset(parseInt(cell.dataset.g,10));
+});
+$('btnConnect').onclick=()=>connect(false);
+$('btnShowAll').onclick=()=>connect(true);
+$('btnDisconnect').onclick=disconnect;
+$('btnRefresh').onclick=syncAll;
+// 声场滑块：拖动实时更新预测值，松手(change)后写入设备
+$('sfX').addEventListener('input',e=>{ SF.x=parseInt(e.target.value,10)/100; renderSoundField(); });
+$('sfY').addEventListener('input',e=>{ SF.y=parseInt(e.target.value,10)/100; renderSoundField(); });
+const sfWrite=async()=>{
+  if(!S.connected){toast('请先连接设备');return;}
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  try{ await applySoundField(src.l,src.r,sfMix(SF.x,SF.y)); }
+  catch(err){ toast('写入失败: '+errText(err)); }
+};
+$('sfX').addEventListener('change',sfWrite);
+$('sfY').addEventListener('change',sfWrite);
+$('sfSrcBtns').addEventListener('click',e=>{
+  const b=e.target.closest('.sf-src'); if(!b)return;
+  SF.src=b.dataset.src; renderSoundField();
+});
+$('sfQuick').addEventListener('click',async e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  SF.x=parseFloat(b.dataset.x); SF.y=parseFloat(b.dataset.y);
+  document.querySelectorAll('#sfQuick button').forEach(x=>x.classList.toggle('on',x===b));
+  renderSoundField();
+  if(!S.connected){toast('请先连接设备');return;}
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  try{ await applySoundField(src.l,src.r,sfMix(SF.x,SF.y)); }
+  catch(err){ toast('写入失败: '+errText(err)); }
+});
+$('sfApply').onclick=async()=>{
+  if(!S.connected){toast('请先连接设备');return;}
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  try{await applySoundField(src.l,src.r,sfMix(SF.x,SF.y));}
+  catch(e){toast('写入失败: '+errText(e))}
+};
+$('sfCenter').onclick=()=>{SF.x=0;SF.y=0;renderSoundField();};
+
+// Tabs
+$('tabs').addEventListener('click',e=>{
+  const tab=e.target.closest('.tab'); if(!tab)return;
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  tab.classList.add('active');
+  $('page-'+tab.dataset.page).classList.add('active');
+});
+
+// 初始渲染
+renderAll();
+logLine('sys','DSP-F68 Web 调音台就绪');

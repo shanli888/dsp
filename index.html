@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>DSP-F68 调音台</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#151922; --panel2:#1c212d; --line:#262d3b;
+  --txt:#e8edf5; --sub:#8b95a7; --dim:#5c6678;
+  --accent:#00d0ff; --accent2:#0a84ff; --ok:#22c55e; --warn:#f5a524; --err:#ff4d4f;
+  --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none}
+body{padding-top:var(--safe-t)}
+button{font-family:inherit;cursor:pointer;border:none;outline:none;background:none;color:inherit}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+  background:var(--accent);margin-top:-8.5px;box-shadow:0 0 0 4px rgba(0,208,255,.15)}
+input[type=range].v::-webkit-slider-runnable-track{background:linear-gradient(180deg,var(--line),var(--line))}
+input[type=range]::-moz-range-track{height:5px;border-radius:5px;background:var(--line)}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border:none;border-radius:50%;background:var(--accent)}
+
+/* Header */
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;
+  padding:14px 18px;background:rgba(11,13,18,.92);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line)}
+.logo{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));font-weight:800;font-size:15px;color:#04121a}
+.ttl{flex:1;min-width:0}
+.ttl h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.5px}
+.ttl .sub{font-size:11px;color:var(--sub);margin-top:2px}
+.st{display:flex;align-items:center;gap:6px;font-size:12px;padding:7px 11px;border-radius:20px;
+  background:var(--panel2);color:var(--sub);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+
+/* Device overview */
+.ov-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;font-size:12.5px;line-height:1.7}
+.ov-grid .k{color:var(--sub)}
+.ov-grid .v{color:var(--txt);font-weight:600;text-align:right;word-break:break-all}
+.ov-full{grid-column:1/-1;display:flex;flex-direction:column;gap:2px}
+.ov-full .v{font-variant-numeric:tabular-nums;font-size:11.5px;color:var(--accent);text-align:left}
+.ov-sec{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.ov-lbl{font-size:11px;color:var(--sub);margin-bottom:6px}
+
+/* Sound field */
+.sf-quick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px}
+.sf-quick button{padding:8px 0;border-radius:9px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--sub);font-size:11.5px;font-weight:600}
+.sf-quick button.on{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
+.sf-sliders{margin:14px 0 6px;padding:14px 12px 6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px}
+.sf-sliders .slider-row{margin-bottom:14px}
+.sf-srcs{display:flex;gap:8px;margin:2px 0 12px}
+.sf-src{flex:1;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);
+  text-align:center;font-size:13px;font-weight:600;color:var(--sub);transition:.15s}
+.sf-src.on{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#04121a;border-color:transparent}
+.sf-pad{position:relative;width:100%;aspect-ratio:1/1;max-width:340px;margin:6px auto 10px;
+  border-radius:16px;background:
+   radial-gradient(circle at 50% 50%,rgba(0,208,255,.05),transparent 60%),
+   linear-gradient(90deg,transparent 49.7%,var(--line) 49.7%,var(--line) 50.3%,transparent 50.3%),
+   linear-gradient(0deg,transparent 49.7%,var(--line) 49.7%,var(--line) 50.3%,transparent 50.3%),
+   var(--panel2);
+  border:1px solid var(--line);touch-action:none;overflow:hidden}
+.sf-pad .ax{position:absolute;font-size:10px;color:var(--dim);pointer-events:none}
+.sf-pad .ax.t{top:6px;left:50%;transform:translateX(-50%)}
+.sf-pad .ax.b{bottom:6px;left:50%;transform:translateX(-50%)}
+.sf-pad .ax.l{left:6px;top:50%;transform:translateY(-50%)}
+.sf-pad .ax.r{right:6px;top:50%;transform:translateY(-50%)}
+.sf-pad .ring{position:absolute;top:50%;left:50%;width:33%;height:33%;transform:translate(-50%,-50%);
+  border:1px dashed var(--line);border-radius:50%;pointer-events:none}
+.sf-dot{position:absolute;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);
+  background:radial-gradient(circle,var(--accent),var(--accent2));box-shadow:0 0 0 5px rgba(0,208,255,.18),0 0 16px var(--accent);
+  pointer-events:none;transition:left .06s,top .06s}
+.sf-pos{text-align:center;font-size:12.5px;color:var(--txt);font-weight:600;margin-bottom:4px}
+.sf-srclbl{text-align:center;font-size:11px;color:var(--sub);margin-bottom:12px}
+.sf-w{display:flex;align-items:center;gap:9px;margin:7px 0;font-size:11.5px}
+.sf-w .n{width:52px;color:var(--sub);flex:0 0 auto}
+.sf-w .bar{flex:1;height:7px;background:var(--line);border-radius:6px;overflow:hidden}
+.sf-w .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:6px;transition:width .1s}
+.sf-w .v{width:24px;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums}
+.sf-btns{display:flex;gap:10px;margin-top:14px}
+
+/* Connect bar */
+.connect{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:14px}
+.connect .row{display:flex;gap:10px}
+.btn{flex:1;padding:13px;border-radius:11px;font-size:14px;font-weight:600;text-align:center;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#04121a;transition:.15s}
+.btn:active{transform:scale(.97)}
+.btn.ghost{background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
+.btn.sm{padding:9px 14px;flex:0 0 auto;font-size:13px}
+.hint{font-size:11.5px;color:var(--sub);line-height:1.6;margin-top:10px}
+.hint b{color:var(--accent)}
+.linkbtn{margin-top:7px;padding:0;color:var(--accent);font-size:11.5px;text-decoration:underline;cursor:pointer}
+.status-line{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub);min-height:20px}
+.status-line .dev{color:var(--txt);font-weight:600}
+
+/* Tabs */
+.tabs{display:flex;overflow-x:auto;scrollbar-width:none;background:var(--panel);
+  border-bottom:1px solid var(--line);position:sticky;top:62px;z-index:19}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;padding:14px 16px;font-size:13.5px;color:var(--sub);font-weight:550;
+  position:relative;white-space:nowrap}
+.tab.active{color:var(--accent)}
+.tab.active::after{content:"";position:absolute;left:16px;right:16px;bottom:0;height:2.5px;
+  background:var(--accent);border-radius:3px 3px 0 0}
+
+/* Content */
+main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
+.page{display:none}
+.page.active{display:block;animation:fade .25s}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 4px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card .desc{font-size:11.5px;color:var(--sub);margin:0 0 16px}
+
+/* channel selector */
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none;margin-bottom:14px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;padding:8px 13px;border-radius:9px;background:var(--panel2);
+  border:1px solid var(--line);font-size:12.5px;color:var(--sub);font-weight:550}
+.chip.active{background:rgba(0,208,255,.12);border-color:var(--accent);color:var(--accent)}
+
+/* slider row */
+.slider-row{margin-bottom:16px}
+.slider-row:last-child{margin-bottom:0}
+.slider-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px}
+.slider-head .name{color:var(--txt);font-weight:550}
+.slider-head .val{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600;font-size:12.5px}
+.scale{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:2px}
+
+/* eq graph */
+.eq-wrap{position:relative;background:var(--panel2);border:1px solid var(--line);
+  border-radius:12px;padding:12px 10px 8px;overflow:hidden}
+.eq-bars{display:flex;align-items:flex-end;gap:2px;height:180px;position:relative}
+.eq-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;
+  position:relative;touch-action:none}
+.eq-col .bar{width:80%;background:linear-gradient(180deg,var(--accent),var(--accent2));
+  border-radius:3px 3px 0 0;min-height:2px;transition:height .08s}
+.eq-col .bar.neg{background:linear-gradient(0deg,#ff8a4c,#ff4d4f)}
+.eq-mid{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line);pointer-events:none}
+.eq-labels{display:flex;gap:2px;margin-top:6px}
+.eq-labels span{flex:1;text-align:center;font-size:8px;color:var(--dim);overflow:hidden;white-space:nowrap}
+.eq-info{display:flex;gap:16px;margin-top:12px;font-size:12px;color:var(--sub);justify-content:center;flex-wrap:wrap}
+.eq-info b{color:var(--txt);font-variant-numeric:tabular-nums}
+
+/* preset grid */
+.grid,.groups{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.preset{padding:14px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
+  text-align:left;font-size:13px;font-weight:550;display:flex;align-items:center;gap:10px;cursor:pointer}
+.preset:active{transform:scale(.97)}
+.preset.active{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
+.preset .ic{width:28px;height:28px;border-radius:8px;background:var(--panel);display:grid;place-items:center;font-size:13px;flex:0 0 auto}
+.preset .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* select */
+.select{width:100%;padding:13px 14px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--txt);font-size:13.5px;font-weight:550;appearance:none;-webkit-appearance:none}
+.select option{background:var(--panel2);color:var(--txt)}
+
+/* toggle */
+.toggle{display:flex;align-items:center;justify-content:space-between;padding:12px 0;
+  border-bottom:1px solid var(--line);font-size:13.5px}
+.toggle:last-child{border-bottom:none}
+.sw{width:46px;height:27px;border-radius:14px;background:var(--line);position:relative;transition:.2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;
+  background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.sw.on{background:var(--accent)}
+.sw.on::after{left:22px}
+
+/* log */
+.log{background:#07090d;border:1px solid var(--line);border-radius:10px;padding:12px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.6;
+  max-height:220px;overflow-y:auto;color:var(--sub)}
+.log .tx{color:var(--accent)} .log .rx{color:var(--ok)} .log .er{color:var(--err)}
+.log .sys{color:var(--warn)}
+
+/* toast */
+#toast{position:fixed;left:50%;bottom:calc(40px + var(--safe-b));transform:translateX(-50%) translateY(20px);
+  background:var(--panel2);border:1px solid var(--line);padding:12px 20px;border-radius:24px;
+  font-size:13px;z-index:50;opacity:0;transition:.25s;pointer-events:none;white-space:nowrap;
+  box-shadow:0 8px 30px rgba(0,0,0,.5)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:60;display:none;
+  align-items:center;justify-content:center;padding:24px;backdrop-filter:blur(4px)}
+.modal.show{display:flex}
+.modal-box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;
+  width:100%;max-width:360px}
+.modal-box h3{margin:0 0 12px;font-size:16px}
+.modal-box p{font-size:13px;color:var(--sub);line-height:1.7;margin:0 0 18px}
+.modal-box .btn{width:100%}
+/* loading modal */
+#loadingModal{z-index:70}
+.loading-box{text-align:center;max-width:280px}
+.loading-box h3{margin:0 0 8px}
+.loading-box p{margin:0;font-size:12.5px}
+.spinner{width:38px;height:38px;margin:0 auto 16px;border:3px solid var(--line);
+  border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10.5px;background:var(--panel2);
+  color:var(--sub);border:1px solid var(--line);margin-left:6px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">F68</div>
+  <div class="ttl">
+    <h1>DSP-F68 调音台</h1>
+    <div class="sub">Web Bluetooth · 车载DSP</div>
+  </div>
+  <div class="st" id="statusChip"><span class="dot" id="statusDot"></span><span id="statusTxt">未连接</span></div>
+</header>
+
+<div class="tabs" id="tabs">
+  <div class="tab active" data-page="quick">快捷</div>
+  <div class="tab" data-page="system">系统</div>
+</div>
+
+<main>
+  <!-- 快捷 -->
+  <section class="page active" id="page-quick">
+    <div class="card">
+      <h2>预设配置 <span class="badge">点击调用</span></h2>
+      <p class="desc">点击设备内存储的调音方案，立即切换到该配置</p>
+      <div class="groups" id="homeGroups"></div>
+    </div>
+    <div class="card">
+      <h2>音源选择</h2>
+      <p class="desc">选择当前输入音源</p>
+      <select class="select" id="sourceSelect" aria-label="音源选择"></select>
+    </div>
+    <div class="card">
+      <h2>声场调节 <span class="badge">混音矩阵</span></h2>
+      <p class="desc">按原厂路由：前/后左声道只取 L、前/后右声道只取 R、<b>中置左右各 50% 混合</b>。用下方两个滑块设置前后左右，调整后点"写入声场"生效；只影响所选音源（本车无超低、环绕）。</p>
+      <div class="sf-quick" id="sfQuick">
+        <button data-x="0" data-y="0">居中</button>
+        <button data-x="0" data-y="0.75">偏前</button>
+        <button data-x="0" data-y="-0.75">偏后</button>
+        <button data-x="-0.75" data-y="0">偏左</button>
+        <button data-x="0.75" data-y="0">偏右</button>
+      </div>
+      <div class="sf-srcs" id="sfSrcBtns">
+        <div class="sf-src on" data-src="bt">蓝牙</div>
+        <div class="sf-src" data-src="otg">播放器 / OTG</div>
+      </div>
+      <div class="sf-sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span class="name">左右</span><span class="val" id="sfXVal">居中</span></div>
+          <input type="range" id="sfX" min="-100" max="100" value="0" step="1">
+          <div class="scale"><span>左</span><span>居中</span><span>右</span></div>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span class="name">前后</span><span class="val" id="sfYVal">居中</span></div>
+          <input type="range" id="sfY" min="-100" max="100" value="0" step="1">
+          <div class="scale"><span>后</span><span>居中</span><span>前</span></div>
+        </div>
+      </div>
+      <div class="sf-pos" id="sfPos">左右 居中 · 前后 居中</div>
+      <div class="sf-srclbl">当前源：<span id="sfSrcLbl">蓝牙 (项6/7)</span></div>
+      <div class="sf-btns">
+        <button class="btn" id="sfApply">写入声场</button>
+        <button class="btn ghost sm" id="sfCenter">回中</button>
+      </div>
+      <div id="sfWeights" style="margin-top:14px"></div>
+    </div>
+    <div class="card">
+      <h2>主音量 <span class="badge">addr 0x90</span></h2>
+      <p class="desc">范围 0–132，设备按 ÷2 显示</p>
+      <div id="masterBox"></div>
+    </div>
+  </section>
+
+  <!-- 系统 -->
+  <section class="page" id="page-system">
+    <div class="connect">
+      <div class="status-line" id="statusLine">尚未连接设备</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btnConnect">连接设备</button>
+        <button class="btn ghost sm" id="btnRefresh" title="重新同步">↻ 同步</button>
+        <button class="btn ghost sm" id="btnDisconnect">断开</button>
+      </div>
+      <div class="hint" id="blueHint">
+        请用 <b>Bluefy</b> 浏览器打开（iOS Safari 不支持）。点“连接设备”后，列表已自动过滤为名称以
+        <b>DSP</b> 开头的设备，选择 <b>DSP F68</b> 即可。若过滤后的列表为空，可确认设备已通电、手机蓝牙已开、原厂 App 已断开后重试。
+        <button class="linkbtn" id="btnShowAll">列表中找不到？显示全部设备</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>设备信息</h2>
+      <div id="devInfo" style="font-size:13px;line-height:2;color:var(--sub)">
+        <div>设备名称：<span id="infoName" style="color:var(--txt)">–</span></div>
+        <div>设备型号：<span id="infoModel" style="color:var(--txt)">–</span></div>
+        <div>固件版本：<span id="infoVer" style="color:var(--txt)">–</span></div>
+        <div>连接状态：<span id="infoState" style="color:var(--txt)">未连接</span></div>
+        <div>数据同步：<span id="infoSync" style="color:var(--txt)">–</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>通信日志</h2>
+      <div class="log" id="commLog">尚无日志</div>
+    </div>
+    <div class="card">
+      <h2>原始数据</h2>
+      <p class="desc">查看设备上报的十六进制帧</p>
+      <div class="log" id="rawLog">等待数据…</div>
+    </div>
+    <div class="card">
+      <h2>关于</h2>
+      <p class="desc" style="margin:0">
+        本页由 DSP-F68 Android 应用逆向协议复刻，使用 Web Bluetooth 与设备通信。
+        为非官方实现，功能以原 App 为准。请在 Bluefy 中打开使用。
+      </p>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <h3 id="modalTitle">提示</h3>
+    <p id="modalMsg"></p>
+    <button class="btn" id="modalOk">确定</button>
+  </div>
+</div>
+<div class="modal" id="loadingModal">
+  <div class="modal-box loading-box">
+    <div class="spinner"></div>
+    <h3 id="loadingTitle">正在加载配置</h3>
+    <p id="loadingMsg">正在从设备读取参数，请稍候…</p>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
