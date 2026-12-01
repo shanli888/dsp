@@ -706,6 +706,22 @@ function sfMix(x,y){
   return out;
 }
 
+// 从设备已读回的混音矩阵反推声场坐标：切换源时还原该源原有设置
+// front/rear 中至少一个为 100，left/right 中至少一个为 100，据此还原 x/y
+function fieldFromMix(src){
+  if(!S.p.mixLoaded) return null;
+  const m=S.p.mix;
+  const FL=m[0][src.l], FR=m[1][src.r], RL=m[2][src.l], RR=m[3][src.r];
+  if([FL,FR,RL,RR].some(v=>v===undefined)) return null;
+  const front=Math.max(FL,FR), rear=Math.max(RL,RR);
+  if(front===0&&rear===0) return null;
+  const y = front>=rear ? (1-rear/100) : (front/100-1);
+  let x=0;
+  if(front>=rear && front>0) x = FL>=FR ? (FR/front-1) : (1-FL/front);
+  else if(rear>0)            x = RL>=RR ? (RR/rear-1) : (1-RL/rear);
+  return {x:clamp(x,-1,1), y:clamp(y,-1,1)};
+}
+
 function renderSoundField(){
   const sx=$('sfX'); if(!sx) return;
   // 源选择按钮高亮
@@ -951,9 +967,17 @@ const sfWrite=async()=>{
 };
 $('sfX').addEventListener('change',sfWrite);
 $('sfY').addEventListener('change',sfWrite);
-$('sfSrcBtns').addEventListener('click',e=>{
+$('sfSrcBtns').addEventListener('click',async e=>{
   const b=e.target.closest('.sf-src'); if(!b)return;
-  SF.src=b.dataset.src; renderSoundField();
+  if(SF.src===b.dataset.src) return;
+  SF.src=b.dataset.src;
+  // 切换源时先从设备已读回的混音值还原该源原有的声场位置，避免沿用上一个源的配置
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  if(S.p.mixLoaded){
+    const f=fieldFromMix(src);
+    if(f){ SF.x=f.x; SF.y=f.y; }
+  }
+  renderSoundField();
 });
 $('sfQuick').addEventListener('click',async e=>{
   const b=e.target.closest('button'); if(!b)return;
