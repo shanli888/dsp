@@ -597,6 +597,8 @@ function onDisconnected(){
 
 function setStatus(kind,txt){
   $('statusTxt').textContent=txt;
+  const chip=$('statusChip');
+  if(chip) chip.title = kind==='on' ? '点击断开连接' : '点击连接蓝牙设备';
   const dot=$('statusDot'); dot.className='dot';
   if(kind==='on') dot.classList.add('on');
   else if(kind==='connecting') dot.classList.add('warn');
@@ -1037,9 +1039,9 @@ $('homeGroups').addEventListener('click',e=>{
   recallPreset(parseInt(cell.dataset.g,10));
 });
 $('btnConnect').onclick=()=>connect(false);
-// 右上角状态点击：未连接/连接失败时直接打开蓝牙选择弹窗
+// 右上角状态点击：已连接时断开连接；未连接时直接打开蓝牙选择弹窗
 $('statusChip').onclick=()=>{
-  if(S.connected) { toast('已连接到 '+S.deviceName); return; }
+  if(S.connected) { disconnect(); return; }
   connect(false);
 };
 $('btnShowAll').onclick=()=>connect(true);
