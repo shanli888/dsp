@@ -664,10 +664,15 @@ async function toggleSpeaker(ch){
 // 声场调节：按原厂路由写入某个源的左右声道混音值
 // srcL/srcR 为混音项索引；L 项和 R 项写不同的值（左/右通道单声道，中置各半）
 // 超低/环绕通道不写入，保持设备原有混音值
+// 关键：写入前先从设备读回该通道当前真实混音值作为基底，只替换目标源的两项后整组写回。
+// 混音按 8 项一组写入（组33=项0-7含高电平1-4/低电平L-R，组34=项8-15含数字/播放器OTG），
+// 若直接用本地缓存整组写回，缓存不准时会把高电平等其它源清成 0 → 高电平没声音。
 async function applySoundField(srcL,srcR,vals){
   if(!S.connected){toast('请先连接设备');return;}
   const changed33=[],changed34=[];
   for(const ch of SF_CH){
+    // 读整包(addr2=0)把设备当前混音值刷新进 S.p.mix[ch]，作为写回基底
+    await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0]);
     const v=vals[ch]||{l:0,r:0};
     const lv=clamp(Math.round(v.l),0,100), rv=clamp(Math.round(v.r),0,100);
     S.p.mix[ch][srcL]=lv;
