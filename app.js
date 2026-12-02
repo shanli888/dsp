@@ -373,6 +373,10 @@ function parse90(P){
   S.p.srcMode=P[0]; S.p.aux1=P[1]; S.p.master=le16([P[2],P[3]]); S.p.subLevel=P[4];
   S.p.misc=[P[5],P[6],P[7],0];
   S.p.groupCur=S.p.master;  // f711c = 当前音效组号
+  // 校验日志：0x90 是音源/主设置的核心包。记录原始字节与两个关键字段，
+  // 便于定位“同步后高电平音源消失”：srcMode=音源(0=高电平)，f713e=输入源开关(0可能被关)。
+  const srcName=SELECT_SOURCES[P[0]]||('未知'+P[0]);
+  logLine('sys',`0x90 读回: 原始=[${Array.from(P).map(hex).join(' ')}] 音源=${P[0]}(${srcName}) 输入源开关f713e=${P[5]}`);
   renderSysParams(); renderSources(); renderHome();
 }
 function parse91(P){
@@ -505,7 +509,7 @@ async function syncAll(){
   logLine('sys','开始同步参数…');
   showLoading('正在加载配置','正在从设备读取参数，请稍候…');
   let ok=0, fail=0, done=0;
-  const TOTAL=21; // 设备型号/版本/增益/主设置/输出 + 8×EQ混音 + 6×方案名 + 开关/方案组
+  const TOTAL=22; // 设备型号/版本/增益/主设置/输出 + 8×EQ混音 + 6×方案名 + 开关/方案组 + 同步后校验0x90
   // 逐条执行：单条命令失败不阻断其它参数读取，便于定位到底哪条命令有问题
   const step = async (label, fn)=>{
     done++;
@@ -533,6 +537,13 @@ async function syncAll(){
     await step('系统开关',      ()=>sendWait(CMD_READ,TYPE_SYS,0x97,0,[]));
     await step('方案组',        ()=>sendWait(CMD_READ,TYPE_SYS,0x96,0,[]));
     await delay(200); // 等最后几包设备上报处理完
+    // 同步后校验：再读一次 0x90，看同步过程是否改了音源/输入源开关。
+    // parse90 会打印每次读回的音源与 f713e；这里额外标注“同步后”，便于与上面“主设置”那条对比。
+    await step('同步后校验0x90',async()=>{
+      await sendWait(CMD_READ,TYPE_SYS,0x90,0,[0,0,0,0,0,0,0,0]);
+      const sn=SELECT_SOURCES[S.p.srcMode]||('未知'+S.p.srcMode);
+      logLine('sys',`【同步后校验】当前音源=${S.p.srcMode}(${sn}) 输入源开关f713e=${S.p.misc[0]}`);
+    });
     // 同步完成后，用各自源的设备混音值初始化两个声场 tab 的坐标
     if(S.p.mixLoaded){
       for(const s of SOUND_FIELD_SOURCES){
