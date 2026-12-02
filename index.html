@@ -169,6 +169,19 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .preset{padding:14px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
   text-align:left;font-size:13px;font-weight:550;display:flex;align-items:center;gap:10px;cursor:pointer}
 .preset:active{transform:scale(.97)}
+/* 喇叭开关 */
+.spk-grid{display:flex;flex-direction:column;gap:10px}
+.spk-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.spk-row:last-child{grid-template-columns:repeat(2,1fr)}
+.spk{padding:11px 6px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
+  color:var(--txt);font-size:13px;font-weight:550;cursor:pointer;transition:.15s;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.spk:active{transform:scale(.97)}
+.spk .ic{width:22px;height:22px;display:block}
+.spk.on{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
+.spk.off{opacity:.55}
+.spk.on .ic-off{display:none}
+.spk.off .ic-on{display:none}
 .preset.active{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
 .preset .ic{width:28px;height:28px;border-radius:8px;background:var(--panel);display:grid;place-items:center;font-size:13px;flex:0 0 auto}
 .preset .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -270,16 +283,16 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
       <p class="desc">按原厂路由：前/后左声道只取 L、前/后右声道只取 R、<b>中置左右各 50% 混合</b>。拖动下方两个滑块设置前后左右，松手即写入设备；快捷按钮也可直接切换。只影响所选音源（本车无超低、环绕）。</p>
+      <div class="sf-srcs" id="sfSrcBtns">
+        <div class="sf-src on" data-src="bt">蓝牙</div>
+        <div class="sf-src" data-src="otg">播放器 / OTG</div>
+      </div>
       <div class="sf-quick" id="sfQuick">
         <button data-x="0" data-y="0">居中</button>
         <button data-x="0" data-y="0.75">偏前</button>
         <button data-x="0" data-y="-0.75">偏后</button>
         <button data-x="-0.75" data-y="0">偏左</button>
         <button data-x="0.75" data-y="0">偏右</button>
-      </div>
-      <div class="sf-srcs" id="sfSrcBtns">
-        <div class="sf-src on" data-src="bt">蓝牙</div>
-        <div class="sf-src" data-src="otg">播放器 / OTG</div>
       </div>
       <div class="sf-sliders">
         <div class="slider-row">
@@ -296,6 +309,11 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <div class="sf-pos" id="sfPos">左右 居中 · 前后 居中</div>
       <div class="sf-srclbl">当前源：<span id="sfSrcLbl">蓝牙 (项6/7)</span></div>
       <div id="sfWeights" style="margin-top:14px"></div>
+    </div>
+    <div class="card">
+      <h2>喇叭开关 <span class="badge">通道静音</span></h2>
+      <p class="desc">点击开启或关闭对应喇叭（原厂输出通道的喇叭图标）</p>
+      <div class="spk-grid" id="spkGrid"></div>
     </div>
   </section>
 
