@@ -234,6 +234,9 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 @keyframes spin{to{transform:rotate(360deg)}}
 .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10.5px;background:var(--panel2);
   color:var(--sub);border:1px solid var(--line);margin-left:6px}
+
+/* 隐藏调试与提示信息：仅视觉隐藏，保留 DOM 避免 JS 引用报错 */
+.badge, .card .desc, .hint, .sf-srclbl, #sfWeights, .dbg{display:none!important}
 </style>
 </head>
 <body>
@@ -342,16 +345,16 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <div>数据同步：<span id="infoSync" style="color:var(--txt)">–</span></div>
       </div>
     </div>
-    <div class="card">
+    <div class="card dbg">
       <h2>通信日志</h2>
       <div class="log" id="commLog">尚无日志</div>
     </div>
-    <div class="card">
+    <div class="card dbg">
       <h2>原始数据</h2>
       <p class="desc">查看设备上报的十六进制帧</p>
       <div class="log" id="rawLog">等待数据…</div>
     </div>
-    <div class="card">
+    <div class="card dbg">
       <h2>关于</h2>
       <p class="desc" style="margin:0">
         本页由 DSP-F68 Android 应用逆向协议复刻，使用 Web Bluetooth 与设备通信。
