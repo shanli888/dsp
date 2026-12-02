@@ -544,6 +544,22 @@ async function syncAll(){
       const sn=SELECT_SOURCES[S.p.srcMode]||('未知'+S.p.srcMode);
       logLine('sys',`【同步后校验】当前音源=${S.p.srcMode}(${sn}) 输入源开关f713e=${S.p.misc[0]}`);
     });
+    // 诊断快照：定位"连接后通道逐个静音"。EQ整包已读回输出音量/喇叭开关/各源混音值，打印出来便于对比。
+    logLine('sys',`【通道诊断】输出音量8路(0x91)=${S.p.outVol.join('/')}`);
+    if(S.p.chBlockLoaded){
+      logLine('sys',`【通道诊断】喇叭开关(前左/前右/后左/后右/前中)=${S.p.chBlock.slice(0,5).map(b=>b[0]?1:0).join('/')}`);
+    }else{
+      logLine('sys','【通道诊断】喇叭开关未读到');
+    }
+    if(S.p.mixLoaded){
+      const NM=['前左','前右','后左','后右','前中'];
+      for(let ch=0;ch<5;ch++){
+        const m=S.p.mix[ch]||[];
+        logLine('sys',`  ${NM[ch]}: 高电平${m.slice(0,4).join('/')} 低电平${m.slice(4,6).join('/')} 蓝牙${m.slice(6,8).join('/')} OTG${m.slice(10,12).join('/')}`);
+      }
+    }else{
+      logLine('sys','【通道诊断】混音矩阵未读到');
+    }
     // 同步完成后，用各自源的设备混音值初始化两个声场 tab 的坐标
     if(S.p.mixLoaded){
       for(const s of SOUND_FIELD_SOURCES){
