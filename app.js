@@ -39,11 +39,8 @@ const EQ_FREQ_LABELS = ['20','25','31','40','50','63','80','100','125','160','20
 const MIX_SOURCES = ['高电平1','高电平2','高电平3','高电平4','低电平左','低电平右',
   '蓝牙左','蓝牙右','数字左','数字右','播放器/OTG左','播放器/OTG右',
   'IN13','IN14','IN15','IN16','IN17','IN18','IN19','IN20','IN21','IN22','IN23','IN24'];
-// 声场两个视图：
-//   全局 = 不区分音源，直接调 0x91 各输出通道音量（本车实测蓝牙混音项无效，改用通道音量）
-//   OTG 蓝牙 = 按音源走混音矩阵项 10/11（原厂有效路径）
+// 声场只保留 OTG 蓝牙：按该音源走混音矩阵项 10/11（原厂有效路径）
 const SOUND_FIELD_SOURCES = [
-  {id:'bt',  name:'全局',     mode:'volume'},
   {id:'otg', name:'OTG 蓝牙', mode:'mix', l:10, r:11},
 ];
 // 输出通道在 2D 声场中的相对方位 (x:左-右, y:后-前) —— 用于声场坐标→混音权重
@@ -583,21 +580,14 @@ async function syncAll(){
     }else{
       logLine('sys','【通道诊断】混音矩阵未读到');
     }
-    // 同步完成后初始化两个声场视图：
-    //   全局视图：锁定各通道增益 f698d 与延时 f699e 为基准（居中=保持设备当前值），坐标居中
-    //   OTG蓝牙视图：用设备混音项10/11反推该源原有声场坐标
+    // 同步完成后锁定各通道增益/延时基准（延时页归零用），并用设备混音项10/11反推 OTG 声场坐标
     if(S.p.chBlockLoaded){
       for(let ch=0;ch<8;ch++){
         const b=S.p.chBlock[ch];
         S.chGainBase[ch]=b[2]|(b[3]<<8);   // f698d 增益 16位 little-endian
         S.chDelayBase[ch]=b[4]|(b[5]<<8);  // f699e 延时 16位 little-endian
       }
-      logLine('sys','【全局声场】各通道增益基准(dB)='+S.chGainBase.slice(0,5).map(g=>(g/10).toFixed(1)).join('/'));
-      logLine('sys','【全局声场】各通道延时基准(步)='+S.chDelayBase.slice(0,5).join('/'));
-    }else{
-      logLine('er','【全局声场】未读到通道参数块，全局视图写入会被阻止');
     }
-    SF.pos.bt.x=0; SF.pos.bt.y=0;
     if(S.p.mixLoaded){
       const otg=SOUND_FIELD_SOURCES.find(s=>s.id==='otg');
       if(otg){ const f=fieldFromMix(otg); if(f){ SF.pos.otg.x=f.x; SF.pos.otg.y=f.y; } }
@@ -735,63 +725,7 @@ async function toggleSpeaker(ch){
 // 关键：写入前先从设备读回该通道当前真实混音值作为基底，只替换目标源的两项后整组写回。
 // 混音按 8 项一组写入（组33=项0-7含高电平1-4/低电平L-R，组34=项8-15含数字/播放器OTG），
 // 若直接用本地缓存整组写回，缓存不准时会把高电平等其它源清成 0 → 高电平没声音。
-// 全局声场：不写混音矩阵，直接调各输出通道的增益 f698d 与延时 f699e
-//   （原厂"输出通道"页的音量滑杆 + 延时滑杆，addr2=31 通道参数块
-//    payload[2..3]=增益16位 值/10dB；payload[4..5]=延时16位，48步=1ms=34.6cm）
-// 增益基准 chGainBase / 延时基准 chDelayBase = 同步时读回的设备原值；居中=完全恢复原值。
-// 增益缩放（幅度定位）：
-//   全前 → 后左/后右增益降到 0；全后 → 前排降到 0
-//   全左 → 前右/后右降到 0；全右 → 前左/后左降到 0；中置(前中置)随后排衰减
-// 延时偏移（时间定位，叠加在基准上，让声像朝目标方向移动）：
-//   偏前 → 后排延时 +Δ、前排 −Δ；偏后 → 前排 +Δ、后排 −Δ
-//   偏左 → 左声道 −Δ、右声道 +Δ（左先到，声像左移）；偏右 → 左声道 +Δ、右声道 −Δ
-//   前中置只随前后变化、左右不变；Δ=48*坐标，clamp 到 ±48 步(±1ms)
-// 只写本车存在的 5 个通道(0..4)；整块 8 字节写回时保留喇叭开关/相位/其它参数。
-const GLOBAL_DELAY_MAX = 48;  // 最大延时偏移步数（48 步 = 1 ms）
-function delayOffset(ch,x,y){
-  const d=GLOBAL_DELAY_MAX;
-  let off=0;
-  if(ch===0)      off = d*( x - y);  // 前左：偏左(x<0)→−(提前)，偏前→−
-  else if(ch===1) off = d*(-x - y);  // 前右：偏右(x>0)→−，偏前→−
-  else if(ch===2) off = d*( x + y);  // 后左：偏左→−，偏后(y<0)→−
-  else if(ch===3) off = d*(-x + y);  // 后右：偏右→−，偏后→−
-  else if(ch===4) off = d*(-y);      // 前中置：只随前后，偏前→−
-  return clamp(Math.round(off),-d,d);
-}
-function globalDelayTarget(ch,x,y){
-  return clamp(S.chDelayBase[ch]+delayOffset(ch,x,y),0,960);
-}
-async function applyGlobalVolume(vals,x,y,linkDelay){
-  if(!S.connected){toast('请先连接设备');return;}
-  if(!S.p.chBlockLoaded){toast('请先同步设备数据');return;}
-  const w=[
-    vals[0]?vals[0].l:0,  // 前左(取L)
-    vals[1]?vals[1].r:0,  // 前右(取R)
-    vals[2]?vals[2].l:0,  // 后左(取L)
-    vals[3]?vals[3].r:0   // 后右(取R)
-  ];
-  // 中置(前中置) 权重：仅随前后衰减，左右不改变总量； vals[4].l+vals[4].r = front
-  const center=(vals[4]?vals[4].l+vals[4].r:100);
-  for(let ch=0;ch<5;ch++){
-    setLoadingMsg(`正在写入（${ch+1}/${SF_CH.length}）：${OUT_NAMES[ch]}`);
-    const pct = ch===4 ? center : w[ch];
-    // 增益：按声场权重缩放基准
-    const gain=clamp(Math.round((S.chGainBase[ch]||0)*pct/100),0,600);
-    // 延时：在基准上叠加与声场方向对应的偏移（近侧提前、远侧延后）
-    const blk=S.p.chBlock[ch].slice();
-    blk[2]=gain&0xff; blk[3]=(gain>>8)&0xff;   // f698d 增益 16位 little-endian
-    if(linkDelay){
-      const dly=globalDelayTarget(ch,x,y);
-      blk[4]=dly&0xff; blk[5]=(dly>>8)&0xff;   // f699e 延时 16位 little-endian
-    }
-    await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
-    S.p.chBlock[ch]=blk;
-  }
-  renderSoundField();
-  toast(linkDelay?'全局声场已写入（音量＋延时）':'全局声场已写入（音量）');
-}
-
-// 依据当前声场视图分派：全局→各通道增益(f698d)；OTG蓝牙→混音矩阵(项10/11)
+// OTG 蓝牙声场：按混音矩阵项 10/11 写入各通道
 async function applySoundField(srcL,srcR,vals){
   if(!S.connected){toast('请先连接设备');return;}
   const changed33=[],changed34=[];
@@ -857,7 +791,7 @@ function renderHome(){
 // ---------- 声场调节 ----------
 // 每个音源各自保存一套声场坐标，切换 tab 只切换当前源，互不覆盖
 // x:-1左..1右, y:-1后..1前
-let SF = { pos:{ bt:{x:0,y:0}, otg:{x:0,y:0} }, src:'bt' };
+let SF = { pos:{ otg:{x:0,y:0} }, src:'otg' };
 Object.defineProperty(SF,'x',{ get(){return SF.pos[SF.src].x}, set(v){SF.pos[SF.src].x=v} });
 Object.defineProperty(SF,'y',{ get(){return SF.pos[SF.src].y}, set(v){SF.pos[SF.src].y=v} });
 
@@ -902,12 +836,9 @@ function fieldFromMix(src){
 
 function renderSoundField(){
   const sx=$('sfX'); if(!sx) return;
-  // 源选择按钮高亮
-  document.querySelectorAll('#sfSrcBtns .sf-src').forEach(b=>b.classList.toggle('on',b.dataset.src===SF.src));
   document.querySelectorAll('#sfQuick button').forEach(b=>
     b.classList.toggle('on',parseFloat(b.dataset.x)===SF.x && parseFloat(b.dataset.y)===SF.y));
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  $('sfDelayOption').hidden=src.mode!=='volume';
+  const src=SOUND_FIELD_SOURCES[0];
   // 同步滑块位置（快捷按钮改变坐标时同步显示）
   const sy=$('sfY');
   sx.value=Math.round(SF.x*100); sy.value=Math.round(-SF.y*100);
@@ -917,9 +848,7 @@ function renderSoundField(){
   $('sfPos').textContent=`左右 ${lr} · 前后 ${fb}`;
   $('sfXVal').textContent=lr;
   $('sfYVal').textContent=fb;
-  $('sfSrcLbl').textContent = src.mode==='volume' ? src.name+' (各通道增益)'
-                                                  : src.name+' (项'+src.l+'/'+src.r+')';
-  // 各通道预览（只显示本车实际存在的通道）
+  // 各通道预览（只显示本车实际存在的通道）：已同步用设备实际混音值，未同步用算法预测值
   const w=sfMix(SF.x,SF.y);
   const box=$('sfWeights');
   if(!box.childElementCount){
@@ -930,50 +859,12 @@ function renderSoundField(){
   SF_CH.forEach(ch=>{
     const v=w[ch];
     const bar=$('sfw'+ch), val=$('sfv'+ch);
-    if(src.mode==='volume'){
-      // 全局视图：按声场权重缩放各通道基准增益，显示目标 dB（值/10）
-      const pct = ch===4 ? (v.l+v.r) : (ch===0||ch===2 ? v.l : v.r);
-      const g=Math.round((S.chGainBase[ch]||0)*pct/100);
-      const base=S.chGainBase[ch]||0;
-      if(bar) bar.style.width=(base>0?Math.round(g/base*100):0)+'%';
-      if(val) val.textContent=(g/10).toFixed(1)+' dB';
-    }else{
-      // OTG蓝牙视图：已同步用设备实际混音值，未同步用算法预测值
-      const lv=S.p.mix[ch][src.l], rv=S.p.mix[ch][src.r];
-      const loaded=S.p.mixLoaded && lv!==undefined && rv!==undefined;
-      const l=loaded?lv:v.l, r=loaded?rv:v.r;
-      if(bar) bar.style.width=Math.round(Math.max(l,r))+'%';
-      if(val) val.textContent=`L${l} · R${r}`;
-    }
+    const lv=S.p.mix[ch][src.l], rv=S.p.mix[ch][src.r];
+    const loaded=S.p.mixLoaded && lv!==undefined && rv!==undefined;
+    const l=loaded?lv:v.l, r=loaded?rv:v.r;
+    if(bar) bar.style.width=Math.round(Math.max(l,r))+'%';
+    if(val) val.textContent=`L${l} · R${r}`;
   });
-  renderParamPanel(src,w);
-}
-
-// 全局声场参数面板：实时显示各通道增益/延时的基准→偏移→目标值，便于核对写入计算
-function renderParamPanel(src,w){
-  const box=$('sfParams'); if(!box) return;
-  if(src.mode!=='volume'){ box.innerHTML=''; return; }
-  if(!S.p.chBlockLoaded){
-    box.innerHTML='<div class="ph">参数面板：请先连接并同步设备数据</div>';
-    return;
-  }
-  const linkDelay=$('sfDelayLink').checked;
-  const rows=SF_CH.map(ch=>{
-    const pct = ch===4 ? (w[ch].l+w[ch].r) : (ch===0||ch===2 ? w[ch].l : w[ch].r);
-    const gb=S.chGainBase[ch]||0;
-    const g=clamp(Math.round(gb*pct/100),0,600);
-    const db=S.chDelayBase[ch];
-    const dly=linkDelay ? globalDelayTarget(ch,SF.x,SF.y) : le16(S.p.chBlock[ch].slice(4,6));
-    const gc=g!==gb?'hi':'', dc=linkDelay && dly!==db?'hi':'';
-    return `<div class="pr">
-      <span class="pn">${OUT_NAMES[ch]}</span>
-      <span class="pv">增 <b class="${gc}">${(gb/10).toFixed(1)}→${(g/10).toFixed(1)}</b> dB</span>
-      <span class="pv">延 <b class="${dc}">${linkDelay?`${db}→${dly}`:dly}</b> 步</span>
-    </div>`;
-  }).join('');
-  box.innerHTML=`<div class="ph">全局声场参数预览（拖动滑块实时更新，松手写入设备）</div>
-    ${rows}
-    <div class="note">48 步 = 1 ms ≈ 34.6 cm。${linkDelay?'增益和延时显示基准→目标，居中时恢复基准。':'延时显示当前缓存值，调节声场时保留该值。'}</div>`;
 }
 
 // 喇叭开关渲染：两排布局（上：前左/前中/前右，下：后左/后右）
@@ -1274,15 +1165,14 @@ $('delayUnitSeg').addEventListener('click',e=>{
 });
 // 快捷按钮和滑块共用一次读写流程，每次提交固定视图和坐标。
 let sfWriteTimer=null;
-const sfWriteNow=async(srcId,x,y)=>{
+const sfWriteNow=async(x,y)=>{
   clearTimeout(sfWriteTimer);
   if(!S.connected){ toast('请先连接设备'); return; }
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===srcId);
+  const src=SOUND_FIELD_SOURCES[0];
   if(!showLoading('正在调节'+src.name+'声场','正在准备通道参数，请稍候…')) return;
   try{
     const vals=sfMix(x,y);
-    if(src.mode==='volume') await applyGlobalVolume(vals,x,y,$('sfDelayLink').checked);
-    else await applySoundField(src.l,src.r,vals);
+    await applySoundField(src.l,src.r,vals);
   }catch(err){ toast('声场调节失败: '+errText(err)); }
   finally{ hideLoading(); }
 };
@@ -1292,27 +1182,19 @@ const sfOnSlide=()=>{
   SF.x=parseInt($('sfX').value,10)/100;
   SF.y=-parseInt($('sfY').value,10)/100;
   renderSoundField();
-  const {src,x,y}=SF;
   clearTimeout(sfWriteTimer);
-  sfWriteTimer=setTimeout(()=>sfWriteNow(src,x,y),300);
+  sfWriteTimer=setTimeout(()=>sfWriteNow(SF.x,SF.y),300);
 };
 $('sfX').addEventListener('input',sfOnSlide);
 $('sfY').addEventListener('input',sfOnSlide);
 $('sfX').addEventListener('change',sfOnSlide);
 $('sfY').addEventListener('change',sfOnSlide);
-$('sfDelayLink').addEventListener('change',renderSoundField);
-$('sfSrcBtns').addEventListener('click',e=>{
-  const b=e.target.closest('.sf-src'); if(!b)return;
-  if(SF.src===b.dataset.src) return;
-  SF.src=b.dataset.src;  // 仅切换 tab，坐标用该源自己保存的值，不写设备
-  renderSoundField();
-});
 $('sfQuick').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b)return;
   SF.x=parseFloat(b.dataset.x); SF.y=parseFloat(b.dataset.y);
   document.querySelectorAll('#sfQuick button').forEach(x=>x.classList.toggle('on',x===b));
   renderSoundField();
-  sfWriteNow(SF.src,SF.x,SF.y);
+  sfWriteNow(SF.x,SF.y);
 });
 // 喇叭开关
 $('spkGrid').addEventListener('click',async e=>{

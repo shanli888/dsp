@@ -346,11 +346,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     </div>
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
-      <p class="desc">「全局」按各输出通道增益控制前后左右（居中=保持设备原音量）；「OTG 蓝牙」按该音源混音矩阵控制。拖动滑块松手即写入。本车无超低、环绕。</p>
-      <div class="sf-srcs" id="sfSrcBtns">
-        <div class="sf-src on" data-src="bt">全局</div>
-        <div class="sf-src" data-src="otg">OTG 蓝牙</div>
-      </div>
+      <p class="desc">按 OTG 蓝牙音源的混音矩阵控制前后左右，拖动滑块松手即写入。本车无超低、环绕。</p>
       <div class="sf-quick" id="sfQuick">
         <button class="front" data-x="0" data-y="0.75">偏前</button>
         <button class="left" data-x="-0.75" data-y="0">偏左</button>
@@ -370,13 +366,8 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
           <div class="scale"><span class="dir">前</span><span>居中</span><span class="dir">后</span></div>
         </div>
       </div>
-      <div id="sfDelayOption">
-        <label><input type="checkbox" id="sfDelayLink"> 联动声场延时</label>
-      </div>
       <div class="sf-pos" id="sfPos">左右 居中 · 前后 居中</div>
-      <div class="sf-srclbl">当前源：<span id="sfSrcLbl">蓝牙 (项6/7)</span></div>
       <div id="sfWeights" style="margin-top:14px"></div>
-      <div id="sfParams" class="sf-params"></div>
     </div>
   </section>
 
