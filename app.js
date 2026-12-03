@@ -961,8 +961,52 @@ function renderSpeakers(){
   });
 }
 
+// ---------- 延时页面 ----------
+// 设备 f699e 延时：48 步 = 1 ms；1 ms 声速约 34.6 cm（每步 ≈0.72 cm）
+const DELAY_STEPS_PER_MS = 48;
+const DELAY_CM_PER_STEP  = 34.6 / 48;
+function renderDelay(){
+  const box=$('delayList'); if(!box) return;
+  if(!S.p.chBlockLoaded){
+    box.innerHTML='<div class="delay-empty">尚未读取设备延时。请连接设备并同步，或点击上方“读取当前延时”。</div>';
+    return;
+  }
+  box.innerHTML=SPK_SW.map(({ch,name})=>{
+    const b=S.p.chBlock[ch]||[1,0,0,0,0,0,0,0];
+    const steps=(b[4]|(b[5]<<8))&0xffff;
+    const base=S.chDelayBase[ch]||0;
+    const off=steps-base;
+    const pct=clamp(Math.round(steps/960*100),0,100);
+    const offTxt=off===0?'':` · <span class="base">相对基准 ${off>0?'+':''}${off} 步</span>`;
+    return `<div class="delay-row">
+      <div class="delay-top"><span class="dn">${name}</span><span class="dv">${steps} 步</span></div>
+      <div class="delay-bar"><i style="width:${pct}%"></i></div>
+      <div class="delay-meta">${(steps/DELAY_STEPS_PER_MS).toFixed(2)} ms · ≈${(steps*DELAY_CM_PER_STEP).toFixed(1)} cm${offTxt}</div>
+    </div>`;
+  }).join('');
+}
+let delayReading=false;
+async function readDelays(){
+  if(!S.connected){ toast('请先连接设备'); return; }
+  if(delayReading || S.syncing){ toast('正在读取，请稍候'); return; }
+  if(typeof sfWriting!=='undefined' && sfWriting){ toast('声场正在写入，请稍候'); return; }
+  delayReading=true;
+  const btn=$('btnDelayRefresh'); if(btn) btn.disabled=true;
+  let fail=0;
+  try{
+    // 读 EQ 整包(addr2=0)：report 解析会自动刷新 S.p.chBlock（payload offset 248..255）
+    for(let ch=0;ch<5;ch++){
+      const got=await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0],1200);
+      if(got===false) fail++;
+    }
+    renderDelay();
+    toast(fail?`读取完成，${fail} 个通道无应答`:'已读取各喇叭延时');
+  }catch(err){ toast('读取失败: '+errText(err)); }
+  finally{ delayReading=false; if(btn) btn.disabled=false; }
+}
+
 // ---------- 渲染 ----------
-function renderAll(){ renderHome();renderSources();renderSysParams();renderInputGain();renderSoundField();renderSpeakers(); }
+function renderAll(){ renderHome();renderSources();renderSysParams();renderInputGain();renderSoundField();renderSpeakers();renderDelay(); }
 
 function renderSources(){
   const s=$('sourceSelect');
@@ -1158,6 +1202,7 @@ $('statusChip').onclick=()=>{
 $('btnShowAll').onclick=()=>connect(true);
 $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
+$('btnDelayRefresh').onclick=readDelays;
 // 声场滑块：拖动中只更新预测值；滑动完全结束后才一次性下发完整值。
 // 触摸设备上 change 可能在拖动中多次触发，故用防抖 + 写入锁，避免并发写入导致部分通道生效不全。
 let sfWriteTimer=null, sfWriting=false, sfPending=false;
@@ -1221,6 +1266,11 @@ $('tabs').addEventListener('click',e=>{
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   tab.classList.add('active');
   $('page-'+tab.dataset.page).classList.add('active');
+  // 进入延时页时实时读取设备当前延时（只刷新显示，不改动声场基准）
+  if(tab.dataset.page==='delay'){
+    renderDelay();
+    if(S.connected) readDelays();
+  }
 });
 
 // 初始渲染

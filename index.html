@@ -100,6 +100,20 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .sf-params .hi{color:var(--accent)}
 .sf-params .note{font-size:10.5px;color:var(--sub);line-height:1.5;margin-top:7px}
 
+/* Delay page */
+.delay-note{font-size:11.5px;color:var(--sub);line-height:1.6;margin:0 0 12px}
+.delay-row{padding:12px 0;border-bottom:1px solid var(--line)}
+.delay-row:last-child{border-bottom:none}
+.delay-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:13px}
+.delay-top .dn{color:var(--txt);font-weight:600}
+.delay-top .dv{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600}
+.delay-bar{height:6px;background:var(--line);border-radius:6px;margin-top:8px;overflow:hidden}
+.delay-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:6px}
+.delay-meta{margin-top:5px;font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums}
+.delay-meta .base{color:var(--dim)}
+.delay-empty{font-size:12.5px;color:var(--sub);line-height:1.7}
+button:disabled{opacity:.5}
+
 /* Connect bar */
 .connect{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:14px}
 .connect .row{display:flex;gap:10px}
@@ -262,6 +276,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 <div class="tabs" id="tabs">
   <div class="tab active" data-page="home">首页</div>
   <div class="tab" data-page="tune">调音</div>
+  <div class="tab" data-page="delay">延时</div>
   <div class="tab" data-page="system">系统</div>
 </div>
 
@@ -327,6 +342,18 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <h2>喇叭开关 <span class="badge">通道静音</span></h2>
       <p class="desc">点击开启或关闭对应喇叭（原厂输出通道的喇叭图标）</p>
       <div class="spk-grid" id="spkGrid"></div>
+    </div>
+  </section>
+
+  <!-- 延时 -->
+  <section class="page" id="page-delay">
+    <div class="card">
+      <h2>喇叭延时</h2>
+      <p class="delay-note">进入本页时从设备读取各输出通道当前延时；48 步 = 1 ms ≈ 34.6 cm。点击按钮可重新读取。</p>
+      <div style="display:flex;gap:10px;margin-bottom:6px">
+        <button class="btn ghost sm" id="btnDelayRefresh">↻ 读取当前延时</button>
+      </div>
+      <div id="delayList"></div>
     </div>
   </section>
 
