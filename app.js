@@ -77,6 +77,7 @@ const S = {
   connected: false, syncing: false, synced: false,
   deviceName: '',
   chGainBase: [0,0,0,0,0,0,0,0],  // 全局声场基准：同步时读回的各输出通道增益 f698d（居中=原值）
+  chDelayBase: [0,0,0,0,0,0,0,0], // 全局声场基准：同步时读回的各输出通道延时 f699e（居中=原值）
   // 参数缓存 (对应 APK 的 b.f / b.e 结构)
   p: {
     // addr 0x90  (f709a..f715g)
@@ -564,14 +565,16 @@ async function syncAll(){
       logLine('sys','【通道诊断】混音矩阵未读到');
     }
     // 同步完成后初始化两个声场视图：
-    //   全局视图：锁定各通道增益 f698d 为基准（居中=保持设备当前音量），坐标居中
+    //   全局视图：锁定各通道增益 f698d 与延时 f699e 为基准（居中=保持设备当前值），坐标居中
     //   OTG蓝牙视图：用设备混音项10/11反推该源原有声场坐标
     if(S.p.chBlockLoaded){
       for(let ch=0;ch<8;ch++){
         const b=S.p.chBlock[ch];
-        S.chGainBase[ch]=b[2]|(b[3]<<8);   // f698d 16位 little-endian
+        S.chGainBase[ch]=b[2]|(b[3]<<8);   // f698d 增益 16位 little-endian
+        S.chDelayBase[ch]=b[4]|(b[5]<<8);  // f699e 延时 16位 little-endian
       }
       logLine('sys','【全局声场】各通道增益基准(dB)='+S.chGainBase.slice(0,5).map(g=>(g/10).toFixed(1)).join('/'));
+      logLine('sys','【全局声场】各通道延时基准(步)='+S.chDelayBase.slice(0,5).join('/'));
     }else{
       logLine('er','【全局声场】未读到通道参数块，全局视图写入会被阻止');
     }
@@ -709,13 +712,29 @@ async function toggleSpeaker(ch){
 // 关键：写入前先从设备读回该通道当前真实混音值作为基底，只替换目标源的两项后整组写回。
 // 混音按 8 项一组写入（组33=项0-7含高电平1-4/低电平L-R，组34=项8-15含数字/播放器OTG），
 // 若直接用本地缓存整组写回，缓存不准时会把高电平等其它源清成 0 → 高电平没声音。
-// 全局声场：不写混音矩阵，直接调各输出通道的增益 f698d（原厂"输出通道"页的音量滑杆，
-// addr2=31 通道参数块 payload[2..3]，16 位，界面显示 值/10 dB，0=静音）。
-// 基准 chGainBase = 同步时读回的设备原增益；居中=保留原值，偏移时按声场权重缩放：
+// 全局声场：不写混音矩阵，直接调各输出通道的增益 f698d 与延时 f699e
+//   （原厂"输出通道"页的音量滑杆 + 延时滑杆，addr2=31 通道参数块
+//    payload[2..3]=增益16位 值/10dB；payload[4..5]=延时16位，48步=1ms=34.6cm）
+// 增益基准 chGainBase / 延时基准 chDelayBase = 同步时读回的设备原值；居中=完全恢复原值。
+// 增益缩放（幅度定位）：
 //   全前 → 后左/后右增益降到 0；全后 → 前排降到 0
-//   全左 → 前右/后右降到 0；全右 → 前左/后左降到 0
-//   中置(前中置) 随后排衰减，左右不改变其总量
-// 只写本车存在的 5 个通道(0..4)；写整块 8 字节时保留喇叭开关/相位/延时/其它参数。
+//   全左 → 前右/后右降到 0；全右 → 前左/后左降到 0；中置(前中置)随后排衰减
+// 延时偏移（时间定位，叠加在基准上，让声像朝目标方向移动）：
+//   偏前 → 后排延时 +Δ、前排 −Δ；偏后 → 前排 +Δ、后排 −Δ
+//   偏左 → 左声道 −Δ、右声道 +Δ（左先到，声像左移）；偏右 → 左声道 +Δ、右声道 −Δ
+//   前中置只随前后变化、左右不变；Δ=48*坐标，clamp 到 ±48 步(±1ms)
+// 只写本车存在的 5 个通道(0..4)；整块 8 字节写回时保留喇叭开关/相位/其它参数。
+const GLOBAL_DELAY_MAX = 48;  // 最大延时偏移步数（48 步 = 1 ms）
+function delayOffset(ch,x,y){
+  const d=GLOBAL_DELAY_MAX;
+  let off=0;
+  if(ch===0)      off = d*( x - y);  // 前左：偏左(x<0)→−(提前)，偏前→−
+  else if(ch===1) off = d*(-x - y);  // 前右：偏右(x>0)→−，偏前→−
+  else if(ch===2) off = d*( x + y);  // 后左：偏左→−，偏后(y<0)→−
+  else if(ch===3) off = d*(-x + y);  // 后右：偏右→−，偏后→−
+  else if(ch===4) off = d*(-y);      // 前中置：只随前后，偏前→−
+  return clamp(Math.round(off),-d,d);
+}
 async function applyGlobalVolume(vals){
   if(!S.connected){toast('请先连接设备');return;}
   if(!S.p.chBlockLoaded){toast('请先同步设备数据');return;}
@@ -729,14 +748,18 @@ async function applyGlobalVolume(vals){
   const center=(vals[4]?vals[4].l+vals[4].r:100);
   for(let ch=0;ch<5;ch++){
     const pct = ch===4 ? center : w[ch];
+    // 增益：按声场权重缩放基准
     const gain=clamp(Math.round((S.chGainBase[ch]||0)*pct/100),0,600);
+    // 延时：在基准上叠加与声场方向对应的偏移（近侧提前、远侧延后）
+    const dly=clamp(Math.round((S.chDelayBase[ch]||0)+delayOffset(ch,SF.x,SF.y)),0,960);
     const blk=S.p.chBlock[ch].slice();
-    blk[2]=gain&0xff; blk[3]=(gain>>8)&0xff;   // f698d 16位 little-endian
+    blk[2]=gain&0xff; blk[3]=(gain>>8)&0xff;   // f698d 增益 16位 little-endian
+    blk[4]=dly&0xff; blk[5]=(dly>>8)&0xff;     // f699e 延时 16位 little-endian
     await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
     S.p.chBlock[ch]=blk;
   }
   renderSoundField();
-  toast('全局声场已写入');
+  toast('全局声场已写入(音量+延时)');
 }
 
 // 依据当前声场视图分派：全局→各通道增益(f698d)；OTG蓝牙→混音矩阵(项10/11)
