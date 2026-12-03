@@ -912,6 +912,34 @@ function renderSoundField(){
       if(val) val.textContent=`L${l} · R${r}`;
     }
   });
+  renderParamPanel(src,w);
+}
+
+// 全局声场参数面板：实时显示各通道增益/延时的基准→偏移→目标值，便于核对写入计算
+function renderParamPanel(src,w){
+  const box=$('sfParams'); if(!box) return;
+  if(src.mode!=='volume'){ box.innerHTML=''; return; }
+  if(!S.p.chBlockLoaded){
+    box.innerHTML='<div class="ph">参数面板：请先连接并同步设备数据</div>';
+    return;
+  }
+  const rows=SF_CH.map(ch=>{
+    const pct = ch===4 ? (w[ch].l+w[ch].r) : (ch===0||ch===2 ? w[ch].l : w[ch].r);
+    const gb=S.chGainBase[ch]||0;
+    const g=clamp(Math.round(gb*pct/100),0,600);
+    const db=S.chDelayBase[ch]||0;
+    const off=delayOffset(ch,SF.x,SF.y);
+    const dly=clamp(Math.round(db+off),0,960);
+    const gc=g!==gb?'hi':'', dc=dly!==db?'hi':'';
+    return `<div class="pr">
+      <span class="pn">${OUT_NAMES[ch]}</span>
+      <span class="pv">增 <b class="${gc}">${(gb/10).toFixed(1)}→${(g/10).toFixed(1)}</b> dB</span>
+      <span class="pv">延 <b class="${dc}">${db}→${dly}</b> 步</span>
+    </div>`;
+  }).join('');
+  box.innerHTML=`<div class="ph">全局声场参数预览（拖动滑块实时更新，松手写入设备）</div>
+    ${rows}
+    <div class="note">增益 dB（值÷10）；延时 步（48 步 = 1 ms ≈ 34.6 cm）。显示为 基准→目标，高亮表示相对基准有变化。居中时两项均恢复基准。</div>`;
 }
 
 // 喇叭开关渲染：两排布局（上：前左/前中/前右，下：后左/后右）
