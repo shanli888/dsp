@@ -1132,7 +1132,7 @@ function renderSysParams(){
   if(!c || !c.childElementCount){
     if(!c) return;
     c.innerHTML=`
-      <div class="slider-row"><div class="slider-head"><span class="name">主音量</span><span class="val" id="pv_master">0</span></div>
+      <div class="slider-row"><div class="slider-head"><h2><label for="ps_master">主音量</label></h2><span class="val" id="pv_master">0</span></div>
         <input type="range" id="ps_master" min="0" max="132" value="0"></div>`;
     $('ps_master').addEventListener('change',async e=>{
       const old=S.p.master; S.p.master=parseInt(e.target.value,10);
