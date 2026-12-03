@@ -39,10 +39,12 @@ const EQ_FREQ_LABELS = ['20','25','31','40','50','63','80','100','125','160','20
 const MIX_SOURCES = ['高电平1','高电平2','高电平3','高电平4','低电平左','低电平右',
   '蓝牙左','蓝牙右','数字左','数字右','播放器/OTG左','播放器/OTG右',
   'IN13','IN14','IN15','IN16','IN17','IN18','IN19','IN20','IN21','IN22','IN23','IN24'];
-// 声场可选输入源：蓝牙(左右=6/7)、OTG(左右=10/11)
+// 声场两个视图：
+//   全局 = 不区分音源，直接调 0x91 各输出通道音量（本车实测蓝牙混音项无效，改用通道音量）
+//   OTG 蓝牙 = 按音源走混音矩阵项 10/11（原厂有效路径）
 const SOUND_FIELD_SOURCES = [
-  {id:'bt',  name:'蓝牙',       l:6,  r:7},
-  {id:'otg', name:'播放器/OTG', l:10, r:11},
+  {id:'bt',  name:'全局',     mode:'volume'},
+  {id:'otg', name:'OTG 蓝牙', mode:'mix', l:10, r:11},
 ];
 // 输出通道在 2D 声场中的相对方位 (x:左-右, y:后-前) —— 用于声场坐标→混音权重
 const SPK_POS = [
@@ -74,6 +76,7 @@ const S = {
   writeChar: null, notifyChar: null,
   connected: false, syncing: false, synced: false,
   deviceName: '',
+  chGainBase: [0,0,0,0,0,0,0,0],  // 全局声场基准：同步时读回的各输出通道增益 f698d（居中=原值）
   // 参数缓存 (对应 APK 的 b.f / b.e 结构)
   p: {
     // addr 0x90  (f709a..f715g)
@@ -560,12 +563,22 @@ async function syncAll(){
     }else{
       logLine('sys','【通道诊断】混音矩阵未读到');
     }
-    // 同步完成后，用各自源的设备混音值初始化两个声场 tab 的坐标
-    if(S.p.mixLoaded){
-      for(const s of SOUND_FIELD_SOURCES){
-        const f=fieldFromMix(s);
-        if(f){ SF.pos[s.id].x=f.x; SF.pos[s.id].y=f.y; }
+    // 同步完成后初始化两个声场视图：
+    //   全局视图：锁定各通道增益 f698d 为基准（居中=保持设备当前音量），坐标居中
+    //   OTG蓝牙视图：用设备混音项10/11反推该源原有声场坐标
+    if(S.p.chBlockLoaded){
+      for(let ch=0;ch<8;ch++){
+        const b=S.p.chBlock[ch];
+        S.chGainBase[ch]=b[2]|(b[3]<<8);   // f698d 16位 little-endian
       }
+      logLine('sys','【全局声场】各通道增益基准(dB)='+S.chGainBase.slice(0,5).map(g=>(g/10).toFixed(1)).join('/'));
+    }else{
+      logLine('er','【全局声场】未读到通道参数块，全局视图写入会被阻止');
+    }
+    SF.pos.bt.x=0; SF.pos.bt.y=0;
+    if(S.p.mixLoaded){
+      const otg=SOUND_FIELD_SOURCES.find(s=>s.id==='otg');
+      if(otg){ const f=fieldFromMix(otg); if(f){ SF.pos.otg.x=f.x; SF.pos.otg.y=f.y; } }
     }
     try{ renderAll(); }catch(e){ logLine('er','界面渲染异常: '+errText(e)); }
     S.synced = ok>0;
@@ -696,6 +709,43 @@ async function toggleSpeaker(ch){
 // 关键：写入前先从设备读回该通道当前真实混音值作为基底，只替换目标源的两项后整组写回。
 // 混音按 8 项一组写入（组33=项0-7含高电平1-4/低电平L-R，组34=项8-15含数字/播放器OTG），
 // 若直接用本地缓存整组写回，缓存不准时会把高电平等其它源清成 0 → 高电平没声音。
+// 全局声场：不写混音矩阵，直接调各输出通道的增益 f698d（原厂"输出通道"页的音量滑杆，
+// addr2=31 通道参数块 payload[2..3]，16 位，界面显示 值/10 dB，0=静音）。
+// 基准 chGainBase = 同步时读回的设备原增益；居中=保留原值，偏移时按声场权重缩放：
+//   全前 → 后左/后右增益降到 0；全后 → 前排降到 0
+//   全左 → 前右/后右降到 0；全右 → 前左/后左降到 0
+//   中置(前中置) 随后排衰减，左右不改变其总量
+// 只写本车存在的 5 个通道(0..4)；写整块 8 字节时保留喇叭开关/相位/延时/其它参数。
+async function applyGlobalVolume(vals){
+  if(!S.connected){toast('请先连接设备');return;}
+  if(!S.p.chBlockLoaded){toast('请先同步设备数据');return;}
+  const w=[
+    vals[0]?vals[0].l:0,  // 前左(取L)
+    vals[1]?vals[1].r:0,  // 前右(取R)
+    vals[2]?vals[2].l:0,  // 后左(取L)
+    vals[3]?vals[3].r:0   // 后右(取R)
+  ];
+  // 中置(前中置) 权重：仅随前后衰减，左右不改变总量； vals[4].l+vals[4].r = front
+  const center=(vals[4]?vals[4].l+vals[4].r:100);
+  for(let ch=0;ch<5;ch++){
+    const pct = ch===4 ? center : w[ch];
+    const gain=clamp(Math.round((S.chGainBase[ch]||0)*pct/100),0,600);
+    const blk=S.p.chBlock[ch].slice();
+    blk[2]=gain&0xff; blk[3]=(gain>>8)&0xff;   // f698d 16位 little-endian
+    await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
+    S.p.chBlock[ch]=blk;
+  }
+  renderSoundField();
+  toast('全局声场已写入');
+}
+
+// 依据当前声场视图分派：全局→各通道增益(f698d)；OTG蓝牙→混音矩阵(项10/11)
+async function applySoundFieldForCurrentView(){
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  if(src.mode==='volume') return applyGlobalVolume(sfMix(SF.x,SF.y));
+  return applySoundField(src.l,src.r,sfMix(SF.x,SF.y));
+}
+
 async function applySoundField(srcL,srcR,vals){
   if(!S.connected){toast('请先连接设备');return;}
   const changed33=[],changed34=[];
@@ -712,16 +762,8 @@ async function applySoundField(srcL,srcR,vals){
   // 逐通道发送受影响的组
   for(const ch of changed33) await writeMixGroup(ch,33);
   for(const ch of changed34) await writeMixGroup(ch,34);
-  // 写后回读校验：确认目标源混音值真正落到设备（蓝牙/OTG 排障用）
-  let vmsg='';
-  try{
-    await delay(300);
-    const ok=await sendWait(CMD_READ,TYPE_EQ,0,0,[0,0,0,0,0,0,0,0],1200);
-    const e0=vals[0]||{l:0,r:0};
-    vmsg=` | 回读CH1 项${srcL}/${srcR}=${S.p.mix[0][srcL]}/${S.p.mix[0][srcR]} 期望=${Math.round(e0.l)}/${Math.round(e0.r)}${ok?'':'超时'}`;
-  }catch(e){ vmsg=' | 回读失败:'+errText(e); }
   renderSoundField();
-  toast('声场已写入'+vmsg, 5000);
+  toast('声场已写入设备');
 }
 
 // ---------- 首页设备概览 ----------
@@ -818,8 +860,9 @@ function renderSoundField(){
   $('sfPos').textContent=`左右 ${lr} · 前后 ${fb}`;
   $('sfXVal').textContent=lr;
   $('sfYVal').textContent=fb;
-  $('sfSrcLbl').textContent=src.name+' (项'+src.l+'/'+src.r+')';
-  // 各通道 L/R 混音值（只显示本车实际存在的通道）
+  $('sfSrcLbl').textContent = src.mode==='volume' ? src.name+' (各通道增益)'
+                                                  : src.name+' (项'+src.l+'/'+src.r+')';
+  // 各通道预览（只显示本车实际存在的通道）
   const w=sfMix(SF.x,SF.y);
   const box=$('sfWeights');
   if(!box.childElementCount){
@@ -830,12 +873,21 @@ function renderSoundField(){
   SF_CH.forEach(ch=>{
     const v=w[ch];
     const bar=$('sfw'+ch), val=$('sfv'+ch);
-    // 已同步则用设备实际混音值；未同步/未连接时用算法预测值，避免显示全 0
-    const lv=S.p.mix[ch][src.l], rv=S.p.mix[ch][src.r];
-    const loaded=S.p.mixLoaded && lv!==undefined && rv!==undefined;
-    const l=loaded?lv:v.l, r=loaded?rv:v.r;
-    if(bar) bar.style.width=Math.round(Math.max(l,r))+'%';
-    if(val) val.textContent=`L${l} · R${r}`;
+    if(src.mode==='volume'){
+      // 全局视图：按声场权重缩放各通道基准增益，显示目标 dB（值/10）
+      const pct = ch===4 ? (v.l+v.r) : (ch===0||ch===2 ? v.l : v.r);
+      const g=Math.round((S.chGainBase[ch]||0)*pct/100);
+      const base=S.chGainBase[ch]||0;
+      if(bar) bar.style.width=(base>0?Math.round(g/base*100):0)+'%';
+      if(val) val.textContent=(g/10).toFixed(1)+' dB';
+    }else{
+      // OTG蓝牙视图：已同步用设备实际混音值，未同步用算法预测值
+      const lv=S.p.mix[ch][src.l], rv=S.p.mix[ch][src.r];
+      const loaded=S.p.mixLoaded && lv!==undefined && rv!==undefined;
+      const l=loaded?lv:v.l, r=loaded?rv:v.r;
+      if(bar) bar.style.width=Math.round(Math.max(l,r))+'%';
+      if(val) val.textContent=`L${l} · R${r}`;
+    }
   });
 }
 
@@ -1066,8 +1118,7 @@ const sfWriteNow=async()=>{
   // 直接取滑块最终值，避免依赖可能滞后的状态
   SF.x=parseInt($('sfX').value,10)/100;
   SF.y=-parseInt($('sfY').value,10)/100;
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  try{ await applySoundField(src.l,src.r,sfMix(SF.x,SF.y)); }
+  try{ await applySoundFieldForCurrentView(); }
   catch(err){ toast('写入失败: '+errText(err)); }
   finally{
     sfWriting=false;
@@ -1102,8 +1153,7 @@ $('sfQuick').addEventListener('click',async e=>{
   document.querySelectorAll('#sfQuick button').forEach(x=>x.classList.toggle('on',x===b));
   renderSoundField();
   if(!S.connected){toast('请先连接设备');return;}
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  try{ await applySoundField(src.l,src.r,sfMix(SF.x,SF.y)); }
+  try{ await applySoundFieldForCurrentView(); }
   catch(err){ toast('写入失败: '+errText(err)); }
 });
 // 喇叭开关

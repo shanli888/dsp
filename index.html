@@ -284,10 +284,10 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     </div>
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
-      <p class="desc">按原厂路由：前/后左声道只取 L、前/后右声道只取 R、<b>中置左右各 50% 混合</b>。拖动下方两个滑块设置前后左右，松手即写入设备；快捷按钮也可直接切换。只影响所选音源（本车无超低、环绕）。</p>
+      <p class="desc">「全局」按各输出通道增益控制前后左右（居中=保持设备原音量）；「OTG 蓝牙」按该音源混音矩阵控制。拖动滑块松手即写入。本车无超低、环绕。</p>
       <div class="sf-srcs" id="sfSrcBtns">
-        <div class="sf-src on" data-src="bt">蓝牙</div>
-        <div class="sf-src" data-src="otg">播放器 / OTG</div>
+        <div class="sf-src on" data-src="bt">全局</div>
+        <div class="sf-src" data-src="otg">OTG 蓝牙</div>
       </div>
       <div class="sf-quick" id="sfQuick">
         <button data-x="0" data-y="0">居中</button>
