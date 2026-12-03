@@ -112,6 +112,24 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .delay-meta{margin-top:5px;font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums}
 .delay-meta .base{color:var(--dim)}
 .delay-empty{font-size:12.5px;color:var(--sub);line-height:1.7}
+/* 车辆俯视图延时布局（仿原厂） */
+.car-map{position:relative;width:100%;max-width:300px;margin:6px auto 2px;aspect-ratio:468/878}
+.car-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.spk-point{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center}
+.spk-dot{width:22px;height:22px;border-radius:50%;flex:0 0 auto;position:relative;
+  background:radial-gradient(circle,#3aa0ff 0%,#1a6fe0 55%,rgba(26,111,224,.15) 100%);
+  border:2px solid rgba(120,190,255,.9);box-shadow:0 0 12px rgba(40,140,255,.75),0 0 22px rgba(40,140,255,.35)}
+.spk-dot::after{content:"";position:absolute;inset:5px;border-radius:50%;border:1.5px solid rgba(220,240,255,.9)}
+.spk-val,.spk-ch{position:absolute;white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.1}
+.spk-val{color:#fff;font-size:12.5px;font-weight:600;text-shadow:0 1px 3px #000}
+.spk-ch{color:var(--accent);font-size:11px;font-weight:600}
+.spk-point.left .spk-val{right:30px}.spk-point.left .spk-ch{left:30px}
+.spk-point.right .spk-val{left:30px}.spk-point.right .spk-ch{right:30px}
+.spk-point.top .spk-val{bottom:30px}.spk-point.top .spk-ch{top:30px}
+.unit-seg{display:flex;gap:0;border:1px solid var(--line);border-radius:11px;overflow:hidden;margin:10px auto 4px;max-width:300px}
+.unit-seg button{flex:1;padding:9px 4px;font-size:12.5px;color:var(--sub);background:var(--panel2)}
+.unit-seg button+button{border-left:1px solid var(--line)}
+.unit-seg button.on{background:var(--accent);color:#04121a;font-weight:700}
 button:disabled{opacity:.5}
 
 /* Connect bar */
@@ -349,12 +367,19 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
   <section class="page" id="page-delay">
     <div class="card">
       <h2>喇叭延时</h2>
-      <p class="delay-note">进入本页时从设备读取各输出通道当前延时；48 步 = 1 ms ≈ 34.6 cm。点击按钮可重新读取。</p>
-      <div class="delay-note" id="delayTag" style="color:var(--accent);margin-bottom:6px">未读取</div>
-      <div style="display:flex;gap:10px;margin-bottom:6px">
-        <button class="btn ghost sm" id="btnDelayRefresh">↻ 读取当前延时</button>
+      <div class="unit-seg" id="delayUnitSeg">
+        <button data-unit="cm">厘米</button>
+        <button data-unit="ms" class="on">毫秒</button>
+        <button data-unit="in">英寸</button>
       </div>
-      <div id="delayList"></div>
+      <div class="car-map" id="carMap">
+        <img class="car-img" src="assets/car-top.png" alt="车辆俯视图">
+        <div id="delayList"></div>
+      </div>
+      <p class="delay-note" style="text-align:center;margin:2px 0 10px">连接设备自动读取；未读取显示默认 0 · 48 步 = 1 ms ≈ 34.6 cm</p>
+      <div style="display:flex;gap:10px;margin-bottom:2px">
+        <button class="btn ghost sm" id="btnDelayRefresh" style="flex:1">↻ 读取当前延时</button>
+      </div>
     </div>
   </section>
 

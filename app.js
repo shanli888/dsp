@@ -694,7 +694,7 @@ async function writeMixGroup(ch, idx){
 // 该字段在 addr2=31 通道参数块 payload[0]（整包 offset 248），写整块 8 字节，其余字节保留设备原值。
 const SPK_SW = [
   {ch:0, name:'前左 CH1'}, {ch:1, name:'前右 CH2'},
-  {ch:2, name:'后左 CH3'}, {ch:3, name:'后右 CH4'},
+  {ch:2, name:'后吧台左 CH3'}, {ch:3, name:'后吧台右 CH4'},
   {ch:4, name:'前中 CH5'},
 ];
 async function toggleSpeaker(ch){
@@ -966,28 +966,31 @@ function renderSpeakers(){
 // 设备 f699e 延时：48 步 = 1 ms；1 ms 声速约 34.6 cm（每步 ≈0.72 cm）
 const DELAY_STEPS_PER_MS = 48;
 const DELAY_CM_PER_STEP  = 34.6 / 48;
+// 原厂延时界面点位：车头朝上，CH5 前中在车头正上方，CH1/2 前排两侧，CH3/4 后吧台两侧
+const DELAY_SPOTS = [
+  {ch:4, label:'CH-5', x:50, y:6,  side:'top'},   // 前中：车头正上方
+  {ch:0, label:'CH-1', x:13, y:46, side:'left'},  // 前左：前排
+  {ch:1, label:'CH-2', x:87, y:46, side:'right'}, // 前右：前排
+  {ch:2, label:'CH-3', x:13, y:78, side:'left'},  // 后吧台左：后排
+  {ch:3, label:'CH-4', x:87, y:78, side:'right'}, // 后吧台右：后排
+];
+let delayUnit='ms';
+function fmtDelay(steps){
+  const ms=steps/DELAY_STEPS_PER_MS;
+  if(delayUnit==='cm') return (ms*34.6).toFixed(3);
+  if(delayUnit==='in') return (ms*34.6/2.54).toFixed(3);
+  return ms.toFixed(3);
+}
 function renderDelay(){
   const box=$('delayList'); if(!box) return;
-  const tag=$('delayTag');
-  if(tag) tag.textContent = S.delayReadAt
-    ? '设备实时读取 '+new Date(S.delayReadAt).toLocaleTimeString('zh-CN',{hour12:false})
-    : (S.p.chBlockLoaded ? '来自同步缓存' : '未读取');
-  if(!S.p.chBlockLoaded){
-    box.innerHTML='<div class="delay-empty">尚未读取设备延时。请连接设备并同步，或点击上方“读取当前延时”。</div>';
-    return;
-  }
-  box.innerHTML=SPK_SW.map(({ch,name})=>{
-    const b=S.p.chBlock[ch]||[1,0,0,0,0,0,0,0];
+  // 未连接/未读取时显示默认 0；设备读到值后 S.p.chBlock 更新，这里自动显示真实值
+  box.innerHTML=DELAY_SPOTS.map(({ch,label,x,y,side})=>{
+    const b=(S.p.chBlockLoaded && S.p.chBlock[ch]) || [1,0,0,0,0,0,0,0];
     const steps=(b[4]|(b[5]<<8))&0xffff;
-    const base=S.chDelayBase[ch]||0;
-    const off=steps-base;
-    const pct=clamp(Math.round(steps/960*100),0,100);
-    const offTxt=off===0?'':` · <span class="base">相对基准 ${off>0?'+':''}${off} 步</span>`;
-    return `<div class="delay-row">
-      <div class="delay-top"><span class="dn">${name}</span><span class="dv">${steps} 步</span></div>
-      <div class="delay-bar"><i style="width:${pct}%"></i></div>
-      <div class="delay-meta">${(steps/DELAY_STEPS_PER_MS).toFixed(2)} ms · ≈${(steps*DELAY_CM_PER_STEP).toFixed(1)} cm${offTxt}</div>
-      <div class="delay-meta base" style="font-size:10px">原始 [${b.map(hex).join(' ')}]</div>
+    return `<div class="spk-point ${side}" style="left:${x}%;top:${y}%">
+      <div class="spk-dot"></div>
+      <div class="spk-val">${fmtDelay(steps)}</div>
+      <div class="spk-ch">${label}</div>
     </div>`;
   }).join('');
 }
@@ -1004,8 +1007,6 @@ async function readDelays(){
     for(let ch=0;ch<5;ch++){
       const got=await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0],1200);
       if(got===false) fail++;
-      const b=S.p.chBlock[ch]||[];
-      logLine('sys',`【延时读取】CH${ch+1} ${got===false?'无应答':'成功'} 块=[${b.map(hex).join(' ')}] 解析步数=${b.length>=6?(b[4]|(b[5]<<8)):'–'}`);
     }
     S.delayReadAt=Date.now();
     renderDelay();
@@ -1212,6 +1213,12 @@ $('btnShowAll').onclick=()=>connect(true);
 $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
 $('btnDelayRefresh').onclick=readDelays;
+$('delayUnitSeg').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-unit]'); if(!b) return;
+  delayUnit=b.dataset.unit;
+  $('delayUnitSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  renderDelay();
+});
 // 声场滑块：拖动中只更新预测值；滑动完全结束后才一次性下发完整值。
 // 触摸设备上 change 可能在拖动中多次触发，故用防抖 + 写入锁，避免并发写入导致部分通道生效不全。
 let sfWriteTimer=null, sfWriting=false, sfPending=false;
