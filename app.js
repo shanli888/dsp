@@ -108,6 +108,7 @@ const S = {
   ui: { ch:0, band:0, mixSrc:6, preset:0 },  // preset: 当前调用的预置组号
   notifyBuf: [],   // 接收分包缓存
   frameCount: 0,
+  delayReadAt: 0,  // 延时页面最近一次从设备读取的时间戳
 };
 
 // ---------- 工具 ----------
@@ -366,7 +367,7 @@ function handleRpt(r){
       }
       logLine('rx',`RPT EQ ch=${r.addr1+1} band-base=${r.addr2} len=${r.len}`);
     }
-    renderEq(); updateEqInfo(); renderSoundField();
+    renderEq(); updateEqInfo(); renderSoundField(); renderDelay();
   } else if(r.type===TYPE_INFO){
     parseInfo(r.addr1,P);
   }
@@ -967,6 +968,10 @@ const DELAY_STEPS_PER_MS = 48;
 const DELAY_CM_PER_STEP  = 34.6 / 48;
 function renderDelay(){
   const box=$('delayList'); if(!box) return;
+  const tag=$('delayTag');
+  if(tag) tag.textContent = S.delayReadAt
+    ? '设备实时读取 '+new Date(S.delayReadAt).toLocaleTimeString('zh-CN',{hour12:false})
+    : (S.p.chBlockLoaded ? '来自同步缓存' : '未读取');
   if(!S.p.chBlockLoaded){
     box.innerHTML='<div class="delay-empty">尚未读取设备延时。请连接设备并同步，或点击上方“读取当前延时”。</div>';
     return;
@@ -982,6 +987,7 @@ function renderDelay(){
       <div class="delay-top"><span class="dn">${name}</span><span class="dv">${steps} 步</span></div>
       <div class="delay-bar"><i style="width:${pct}%"></i></div>
       <div class="delay-meta">${(steps/DELAY_STEPS_PER_MS).toFixed(2)} ms · ≈${(steps*DELAY_CM_PER_STEP).toFixed(1)} cm${offTxt}</div>
+      <div class="delay-meta base" style="font-size:10px">原始 [${b.map(hex).join(' ')}]</div>
     </div>`;
   }).join('');
 }
@@ -998,7 +1004,10 @@ async function readDelays(){
     for(let ch=0;ch<5;ch++){
       const got=await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0],1200);
       if(got===false) fail++;
+      const b=S.p.chBlock[ch]||[];
+      logLine('sys',`【延时读取】CH${ch+1} ${got===false?'无应答':'成功'} 块=[${b.map(hex).join(' ')}] 解析步数=${b.length>=6?(b[4]|(b[5]<<8)):'–'}`);
     }
+    S.delayReadAt=Date.now();
     renderDelay();
     toast(fail?`读取完成，${fail} 个通道无应答`:'已读取各喇叭延时');
   }catch(err){ toast('读取失败: '+errText(err)); }

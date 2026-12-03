@@ -350,6 +350,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <div class="card">
       <h2>喇叭延时</h2>
       <p class="delay-note">进入本页时从设备读取各输出通道当前延时；48 步 = 1 ms ≈ 34.6 cm。点击按钮可重新读取。</p>
+      <div class="delay-note" id="delayTag" style="color:var(--accent);margin-bottom:6px">未读取</div>
       <div style="display:flex;gap:10px;margin-bottom:6px">
         <button class="btn ghost sm" id="btnDelayRefresh">↻ 读取当前延时</button>
       </div>
