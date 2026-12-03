@@ -54,13 +54,23 @@ header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px
 .ov-lbl{font-size:11px;color:var(--sub);margin-bottom:6px}
 
 /* Sound field */
-.sf-quick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:12px}
+.sf-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-template-areas:". front ." "left center right" ". rear .";
+  gap:6px;max-width:280px;margin:0 auto 12px}
+.sf-quick .front{grid-area:front}
+.sf-quick .left{grid-area:left}
+.sf-quick .center{grid-area:center}
+.sf-quick .right{grid-area:right}
+.sf-quick .rear{grid-area:rear}
 .sf-quick button{padding:8px 0;border-radius:9px;background:var(--panel2);border:1px solid var(--line);
   color:var(--sub);font-size:11.5px;font-weight:600}
 .sf-quick button.on{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
 .sf-sliders{margin:14px 0 6px;padding:14px 12px 6px;background:var(--panel2);border:1px solid var(--line);border-radius:12px}
 .sf-sliders .slider-row{margin-bottom:14px}
 .sf-sliders .slider-head{justify-content:flex-end}
+#sfDelayOption{margin:10px 0;color:var(--txt);font-size:13px}
+#sfDelayOption label{display:inline-flex;align-items:center;gap:6px}
+#sfDelayLink{accent-color:var(--accent)}
 .sf-srcs{display:flex;gap:8px;margin:2px 0 12px}
 .sf-src{flex:1;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);
   text-align:center;font-size:13px;font-weight:600;color:var(--sub);transition:.15s}
@@ -211,14 +221,14 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
   text-align:left;font-size:13px;font-weight:550;display:flex;align-items:center;gap:10px;cursor:pointer}
 .preset:active{transform:scale(.97)}
 /* 喇叭开关 */
-.spk-grid{display:flex;flex-direction:column;gap:10px}
-.spk-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.spk-grid{display:flex;flex-direction:column;gap:8px}
+.spk-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .spk-row:last-child{grid-template-columns:repeat(2,1fr)}
-.spk{padding:11px 6px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
+.spk{padding:7px 6px;border-radius:11px;background:var(--panel2);border:1px solid var(--line);
   color:var(--txt);font-size:13px;font-weight:550;cursor:pointer;transition:.15s;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
 .spk:active{transform:scale(.97)}
-.spk .ic{width:22px;height:22px;display:block}
+.spk .ic{width:20px;height:20px;display:block}
 .spk.on{border-color:var(--accent);color:var(--accent);background:rgba(0,208,255,.08)}
 .spk.off{opacity:.55}
 .spk.on .ic-off{display:none}
@@ -312,6 +322,11 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <div id="masterBox"></div>
     </div>
     <div class="card">
+      <h2>喇叭开关 <span class="badge">通道静音</span></h2>
+      <p class="desc">点击开启或关闭对应喇叭（原厂输出通道的喇叭图标）</p>
+      <div class="spk-grid" id="spkGrid"></div>
+    </div>
+    <div class="card">
       <h2>音源音量调节 <span class="badge">addr 0x92</span></h2>
       <p class="desc">调节各输入音源的音量 0–100，与播放器菜单一致</p>
       <div id="srcVolRows"></div>
@@ -333,11 +348,11 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <div class="sf-src" data-src="otg">OTG 蓝牙</div>
       </div>
       <div class="sf-quick" id="sfQuick">
-        <button data-x="0" data-y="0">居中</button>
-        <button data-x="0" data-y="0.75">偏前</button>
-        <button data-x="0" data-y="-0.75">偏后</button>
-        <button data-x="-0.75" data-y="0">偏左</button>
-        <button data-x="0.75" data-y="0">偏右</button>
+        <button class="front" data-x="0" data-y="0.75">偏前</button>
+        <button class="left" data-x="-0.75" data-y="0">偏左</button>
+        <button class="center" data-x="0" data-y="0">居中</button>
+        <button class="right" data-x="0.75" data-y="0">偏右</button>
+        <button class="rear" data-x="0" data-y="-0.75">偏后</button>
       </div>
       <div class="sf-sliders">
         <div class="slider-row">
@@ -351,15 +366,13 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
           <div class="scale"><span class="dir">前</span><span>居中</span><span class="dir">后</span></div>
         </div>
       </div>
+      <div id="sfDelayOption">
+        <label><input type="checkbox" id="sfDelayLink"> 联动声场延时</label>
+      </div>
       <div class="sf-pos" id="sfPos">左右 居中 · 前后 居中</div>
       <div class="sf-srclbl">当前源：<span id="sfSrcLbl">蓝牙 (项6/7)</span></div>
       <div id="sfWeights" style="margin-top:14px"></div>
       <div id="sfParams" class="sf-params"></div>
-    </div>
-    <div class="card">
-      <h2>喇叭开关 <span class="badge">通道静音</span></h2>
-      <p class="desc">点击开启或关闭对应喇叭（原厂输出通道的喇叭图标）</p>
-      <div class="spk-grid" id="spkGrid"></div>
     </div>
   </section>
 
@@ -435,11 +448,11 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <button class="btn" id="modalOk">确定</button>
   </div>
 </div>
-<div class="modal" id="loadingModal">
+<div class="modal" id="loadingModal" role="dialog" aria-modal="true" aria-labelledby="loadingTitle" aria-describedby="loadingMsg" tabindex="-1">
   <div class="modal-box loading-box">
     <div class="spinner"></div>
     <h3 id="loadingTitle">正在加载配置</h3>
-    <p id="loadingMsg">正在从设备读取参数，请稍候…</p>
+    <p id="loadingMsg" role="status">正在从设备读取参数，请稍候…</p>
   </div>
 </div>
 

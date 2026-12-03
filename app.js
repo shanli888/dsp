@@ -143,13 +143,27 @@ function modal(title,msg){
 $('modalOk').onclick=()=>$('modal').classList.remove('show');
 
 // 加载/同步时的转圈等待弹窗（无“确定”按钮，由流程结束自动关闭）
+let loadingOpen=false;
+let loadingFocus=null;
 function showLoading(title,msg){
+  if(loadingOpen) return false;
+  loadingOpen=true;
+  loadingFocus=document.activeElement;
   $('loadingTitle').textContent=title||'正在加载配置';
   $('loadingMsg').textContent=msg||'正在从设备读取参数，请稍候…';
   $('loadingModal').classList.add('show');
+  document.querySelectorAll('body > header, #tabs, body > main, #modal').forEach(el=>el.inert=true);
+  $('loadingModal').focus();
+  return true;
 }
 function setLoadingMsg(msg){ const m=$('loadingMsg'); if(m) m.textContent=msg; }
-function hideLoading(){ $('loadingModal').classList.remove('show'); }
+function hideLoading(){
+  $('loadingModal').classList.remove('show');
+  document.querySelectorAll('body > header, #tabs, body > main, #modal').forEach(el=>el.inert=false);
+  loadingOpen=false;
+  loadingFocus?.focus();
+  loadingFocus=null;
+}
 
 function logLine(cls, text){
   const l=$('commLog');
@@ -509,17 +523,21 @@ async function connect(showAll=false){
 
 async function syncAll(){
   if(!S.connected) { toast('请先连接设备'); return; }
+  if(!showLoading('正在加载配置','正在从设备读取参数，请稍候…')) return;
   S.syncing=true; S.synced=false;
   $('infoSync').textContent='同步中…';
   logLine('sys','开始同步参数…');
-  showLoading('正在加载配置','正在从设备读取参数，请稍候…');
   let ok=0, fail=0, done=0;
   const TOTAL=22; // 设备型号/版本/增益/主设置/输出 + 8×EQ混音 + 6×方案名 + 开关/方案组 + 同步后校验0x90
   // 逐条执行：单条命令失败不阻断其它参数读取，便于定位到底哪条命令有问题
   const step = async (label, fn)=>{
     done++;
     setLoadingMsg('正在读取（'+done+'/'+TOTAL+'）：'+label);
-    try{ const got=await fn(); ok++; logLine('sys','✓ '+label+(got===false?' (无应答)':'')); }
+    try{
+      if(await fn()===false) throw new Error('无应答');
+      ok++;
+      logLine('sys','✓ '+label);
+    }
     catch(e){ fail++; logLine('er','✗ '+label+' 失败: '+errText(e)); }
   };
   try{
@@ -545,7 +563,7 @@ async function syncAll(){
     // 同步后校验：再读一次 0x90，看同步过程是否改了音源/输入源开关。
     // parse90 会打印每次读回的音源与 f713e；这里额外标注“同步后”，便于与上面“主设置”那条对比。
     await step('同步后校验0x90',async()=>{
-      await sendWait(CMD_READ,TYPE_SYS,0x90,0,[0,0,0,0,0,0,0,0]);
+      if(!await sendWait(CMD_READ,TYPE_SYS,0x90,0,[0,0,0,0,0,0,0,0])) return false;
       const sn=SELECT_SOURCES[S.p.srcMode]||('未知'+S.p.srcMode);
       logLine('sys',`【同步后校验】当前音源=${S.p.srcMode}(${sn}) 输入源开关f713e=${S.p.misc[0]}`);
     });
@@ -635,7 +653,7 @@ async function recallPreset(g){
   if(g<1||g>6) return;
   const vals=[S.p.srcMode,S.p.aux1,S.p.master&0xff,(S.p.master>>8)&0xff,S.p.subLevel,
               S.p.misc[0]||0,S.p.misc[1]||0,S.p.misc[2]||0];
-  showLoading('正在调用配置','正在切换到预置方案 '+g+'，请稍候…');
+  if(!showLoading('正在调用配置','正在切换到预置方案 '+g+'，请稍候…')) return;
   try{
     await send(CMD_WRITE,TYPE_SYS,0x90,0,[vals[0],vals[1],vals[2],vals[3],vals[4],0,vals[6],vals[7]]);
     for(let ch=0;ch<8;ch++){
@@ -700,11 +718,14 @@ const SPK_SW = [
 async function toggleSpeaker(ch){
   if(!S.connected){ toast('请先连接设备'); return; }
   if(!S.p.chBlockLoaded){ toast('请先同步设备数据'); return; }
-  const blk=S.p.chBlock[ch].slice();
-  blk[0] = blk[0] ? 0 : 1;   // 原厂：非0→0（关），0→1（开）
-  await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
-  S.p.chBlock[ch]=blk;
-  renderSpeakers();
+  if(!showLoading('正在写入喇叭开关',`正在写入（1/1）：${OUT_NAMES[ch]}`)) return;
+  try{
+    const blk=S.p.chBlock[ch].slice();
+    blk[0] = blk[0] ? 0 : 1;   // 原厂：非0→0（关），0→1（开）
+    await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
+    S.p.chBlock[ch]=blk;
+    renderSpeakers();
+  }finally{ hideLoading(); }
 }
 
 // 声场调节：按原厂路由写入某个源的左右声道混音值
@@ -736,7 +757,10 @@ function delayOffset(ch,x,y){
   else if(ch===4) off = d*(-y);      // 前中置：只随前后，偏前→−
   return clamp(Math.round(off),-d,d);
 }
-async function applyGlobalVolume(vals){
+function globalDelayTarget(ch,x,y){
+  return clamp(S.chDelayBase[ch]+delayOffset(ch,x,y),0,960);
+}
+async function applyGlobalVolume(vals,x,y,linkDelay){
   if(!S.connected){toast('请先连接设备');return;}
   if(!S.p.chBlockLoaded){toast('请先同步设备数据');return;}
   const w=[
@@ -748,34 +772,35 @@ async function applyGlobalVolume(vals){
   // 中置(前中置) 权重：仅随前后衰减，左右不改变总量； vals[4].l+vals[4].r = front
   const center=(vals[4]?vals[4].l+vals[4].r:100);
   for(let ch=0;ch<5;ch++){
+    setLoadingMsg(`正在写入（${ch+1}/${SF_CH.length}）：${OUT_NAMES[ch]}`);
     const pct = ch===4 ? center : w[ch];
     // 增益：按声场权重缩放基准
     const gain=clamp(Math.round((S.chGainBase[ch]||0)*pct/100),0,600);
     // 延时：在基准上叠加与声场方向对应的偏移（近侧提前、远侧延后）
-    const dly=clamp(Math.round((S.chDelayBase[ch]||0)+delayOffset(ch,SF.x,SF.y)),0,960);
     const blk=S.p.chBlock[ch].slice();
     blk[2]=gain&0xff; blk[3]=(gain>>8)&0xff;   // f698d 增益 16位 little-endian
-    blk[4]=dly&0xff; blk[5]=(dly>>8)&0xff;     // f699e 延时 16位 little-endian
+    if(linkDelay){
+      const dly=globalDelayTarget(ch,x,y);
+      blk[4]=dly&0xff; blk[5]=(dly>>8)&0xff;   // f699e 延时 16位 little-endian
+    }
     await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));
     S.p.chBlock[ch]=blk;
   }
   renderSoundField();
-  toast('全局声场已写入(音量+延时)');
+  toast(linkDelay?'全局声场已写入（音量＋延时）':'全局声场已写入（音量）');
 }
 
 // 依据当前声场视图分派：全局→各通道增益(f698d)；OTG蓝牙→混音矩阵(项10/11)
-async function applySoundFieldForCurrentView(){
-  const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
-  if(src.mode==='volume') return applyGlobalVolume(sfMix(SF.x,SF.y));
-  return applySoundField(src.l,src.r,sfMix(SF.x,SF.y));
-}
-
 async function applySoundField(srcL,srcR,vals){
   if(!S.connected){toast('请先连接设备');return;}
   const changed33=[],changed34=[];
   for(const ch of SF_CH){
+    setLoadingMsg(`正在读取（${ch+1}/${SF_CH.length}）：${OUT_NAMES[ch]}`);
     // 读整包(addr2=0)把设备当前混音值刷新进 S.p.mix[ch]，作为写回基底
-    await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0]);
+    const got=await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0]);
+    if(!got) throw new Error(OUT_NAMES[ch]+'读取超时');
+  }
+  for(const ch of SF_CH){
     const v=vals[ch]||{l:0,r:0};
     const lv=clamp(Math.round(v.l),0,100), rv=clamp(Math.round(v.r),0,100);
     S.p.mix[ch][srcL]=lv;
@@ -784,8 +809,14 @@ async function applySoundField(srcL,srcR,vals){
     if(srcL>=8||srcR>=8) changed34.push(ch);
   }
   // 逐通道发送受影响的组
-  for(const ch of changed33) await writeMixGroup(ch,33);
-  for(const ch of changed34) await writeMixGroup(ch,34);
+  let done=0;
+  const total=changed33.length+changed34.length;
+  for(const [group,channels] of [[33,changed33],[34,changed34]]){
+    for(const ch of channels){
+      setLoadingMsg(`正在写入（${++done}/${total}）：${OUT_NAMES[ch]}`);
+      await writeMixGroup(ch,group);
+    }
+  }
   renderSoundField();
   toast('声场已写入设备');
 }
@@ -875,6 +906,7 @@ function renderSoundField(){
   document.querySelectorAll('#sfQuick button').forEach(b=>
     b.classList.toggle('on',parseFloat(b.dataset.x)===SF.x && parseFloat(b.dataset.y)===SF.y));
   const src=SOUND_FIELD_SOURCES.find(s=>s.id===SF.src);
+  $('sfDelayOption').hidden=src.mode!=='volume';
   // 同步滑块位置（快捷按钮改变坐标时同步显示）
   const sy=$('sfY');
   sx.value=Math.round(SF.x*100); sy.value=Math.round(-SF.y*100);
@@ -924,23 +956,23 @@ function renderParamPanel(src,w){
     box.innerHTML='<div class="ph">参数面板：请先连接并同步设备数据</div>';
     return;
   }
+  const linkDelay=$('sfDelayLink').checked;
   const rows=SF_CH.map(ch=>{
     const pct = ch===4 ? (w[ch].l+w[ch].r) : (ch===0||ch===2 ? w[ch].l : w[ch].r);
     const gb=S.chGainBase[ch]||0;
     const g=clamp(Math.round(gb*pct/100),0,600);
-    const db=S.chDelayBase[ch]||0;
-    const off=delayOffset(ch,SF.x,SF.y);
-    const dly=clamp(Math.round(db+off),0,960);
-    const gc=g!==gb?'hi':'', dc=dly!==db?'hi':'';
+    const db=S.chDelayBase[ch];
+    const dly=linkDelay ? globalDelayTarget(ch,SF.x,SF.y) : le16(S.p.chBlock[ch].slice(4,6));
+    const gc=g!==gb?'hi':'', dc=linkDelay && dly!==db?'hi':'';
     return `<div class="pr">
       <span class="pn">${OUT_NAMES[ch]}</span>
       <span class="pv">增 <b class="${gc}">${(gb/10).toFixed(1)}→${(g/10).toFixed(1)}</b> dB</span>
-      <span class="pv">延 <b class="${dc}">${db}→${dly}</b> 步</span>
+      <span class="pv">延 <b class="${dc}">${linkDelay?`${db}→${dly}`:dly}</b> 步</span>
     </div>`;
   }).join('');
   box.innerHTML=`<div class="ph">全局声场参数预览（拖动滑块实时更新，松手写入设备）</div>
     ${rows}
-    <div class="note">增益 dB（值÷10）；延时 步（48 步 = 1 ms ≈ 34.6 cm）。显示为 基准→目标，高亮表示相对基准有变化。居中时两项均恢复基准。</div>`;
+    <div class="note">48 步 = 1 ms ≈ 34.6 cm。${linkDelay?'增益和延时显示基准→目标，居中时恢复基准。':'延时显示当前缓存值，调节声场时保留该值。'}</div>`;
 }
 
 // 喇叭开关渲染：两排布局（上：前左/前中/前右，下：后左/后右）
@@ -994,17 +1026,14 @@ function renderDelay(){
     </div>`;
   }).join('');
 }
-let delayReading=false;
 async function readDelays(){
   if(!S.connected){ toast('请先连接设备'); return; }
-  if(delayReading || S.syncing){ toast('正在读取，请稍候'); return; }
-  if(typeof sfWriting!=='undefined' && sfWriting){ toast('声场正在写入，请稍候'); return; }
-  delayReading=true;
-  const btn=$('btnDelayRefresh'); if(btn) btn.disabled=true;
+  if(!showLoading('正在读取喇叭延时','正在读取通道参数，请稍候…')) return;
   let fail=0;
   try{
     // 读 EQ 整包(addr2=0)：report 解析会自动刷新 S.p.chBlock（payload offset 248..255）
-    for(let ch=0;ch<5;ch++){
+    for(const ch of SF_CH){
+      setLoadingMsg(`正在读取（${ch+1}/${SF_CH.length}）：${OUT_NAMES[ch]}`);
       const got=await sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0],1200);
       if(got===false) fail++;
     }
@@ -1012,7 +1041,7 @@ async function readDelays(){
     renderDelay();
     toast(fail?`读取完成，${fail} 个通道无应答`:'已读取各喇叭延时');
   }catch(err){ toast('读取失败: '+errText(err)); }
-  finally{ delayReading=false; if(btn) btn.disabled=false; }
+  finally{ hideLoading(); }
 }
 
 // ---------- 渲染 ----------
@@ -1219,54 +1248,47 @@ $('delayUnitSeg').addEventListener('click',e=>{
   $('delayUnitSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
   renderDelay();
 });
-// 声场滑块：拖动中只更新预测值；滑动完全结束后才一次性下发完整值。
-// 触摸设备上 change 可能在拖动中多次触发，故用防抖 + 写入锁，避免并发写入导致部分通道生效不全。
-let sfWriteTimer=null, sfWriting=false, sfPending=false;
-const sfWriteNow=async()=>{
-  if(sfWriteTimer){ clearTimeout(sfWriteTimer); sfWriteTimer=null; }
-  if(sfWriting){ sfPending=true; return; }   // 上次写入未结束，标记待补写
-  if(!S.connected){ toast('请先连接设备'); return; }
-  sfWriting=true;
-  // 直接取滑块最终值，避免依赖可能滞后的状态
-  SF.x=parseInt($('sfX').value,10)/100;
-  SF.y=-parseInt($('sfY').value,10)/100;
-  try{ await applySoundFieldForCurrentView(); }
-  catch(err){ toast('写入失败: '+errText(err)); }
-  finally{
-    sfWriting=false;
-    if(sfPending){ sfPending=false; sfWriteNow(); }  // 写入期间有更新，用最新值补写一次
-  }
-};
-const sfScheduleWrite=()=>{
+// 快捷按钮和滑块共用一次读写流程，每次提交固定视图和坐标。
+let sfWriteTimer=null;
+const sfWriteNow=async(srcId,x,y)=>{
   clearTimeout(sfWriteTimer);
-  sfWriteTimer=setTimeout(sfWriteNow,300);  // 停止滑动 300ms 后才下发
+  if(!S.connected){ toast('请先连接设备'); return; }
+  const src=SOUND_FIELD_SOURCES.find(s=>s.id===srcId);
+  if(!showLoading('正在调节'+src.name+'声场','正在准备通道参数，请稍候…')) return;
+  try{
+    const vals=sfMix(x,y);
+    if(src.mode==='volume') await applyGlobalVolume(vals,x,y,$('sfDelayLink').checked);
+    else await applySoundField(src.l,src.r,vals);
+  }catch(err){ toast('声场调节失败: '+errText(err)); }
+  finally{ hideLoading(); }
 };
-// input 与 change 都只更新预测值并重置防抖，真正下发统一由定时器在滑动结束后触发。
-// 这样即使 change 在拖动中途被触发，也不会提前下发。
+// 保留触摸滑块的防抖，提交时使用触发该次更新的坐标。
 const sfOnSlide=()=>{
+  if(loadingOpen) return;
   SF.x=parseInt($('sfX').value,10)/100;
   SF.y=-parseInt($('sfY').value,10)/100;
   renderSoundField();
-  sfScheduleWrite();
+  const {src,x,y}=SF;
+  clearTimeout(sfWriteTimer);
+  sfWriteTimer=setTimeout(()=>sfWriteNow(src,x,y),300);
 };
 $('sfX').addEventListener('input',sfOnSlide);
 $('sfY').addEventListener('input',sfOnSlide);
 $('sfX').addEventListener('change',sfOnSlide);
 $('sfY').addEventListener('change',sfOnSlide);
+$('sfDelayLink').addEventListener('change',renderSoundField);
 $('sfSrcBtns').addEventListener('click',e=>{
   const b=e.target.closest('.sf-src'); if(!b)return;
   if(SF.src===b.dataset.src) return;
   SF.src=b.dataset.src;  // 仅切换 tab，坐标用该源自己保存的值，不写设备
   renderSoundField();
 });
-$('sfQuick').addEventListener('click',async e=>{
+$('sfQuick').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b)return;
   SF.x=parseFloat(b.dataset.x); SF.y=parseFloat(b.dataset.y);
   document.querySelectorAll('#sfQuick button').forEach(x=>x.classList.toggle('on',x===b));
   renderSoundField();
-  if(!S.connected){toast('请先连接设备');return;}
-  try{ await applySoundFieldForCurrentView(); }
-  catch(err){ toast('写入失败: '+errText(err)); }
+  sfWriteNow(SF.src,SF.x,SF.y);
 });
 // 喇叭开关
 $('spkGrid').addEventListener('click',async e=>{
