@@ -658,7 +658,8 @@ async function recallPreset(g){
     await send(CMD_WRITE,TYPE_SYS,0x90,0,[vals[0],vals[1],vals[2],vals[3],vals[4],0,vals[6],vals[7]]);
     for(let ch=0;ch<8;ch++){
       setLoadingMsg('正在读取方案 '+g+' 的 EQ（'+(ch+1)+'/8 通道）…');
-      await sendWait(CMD_READ,TYPE_EQ,ch,g,[]);
+      // 组号必须放 group(bArr[6])，addr2=0（原厂 f4358i=i2、f4355f=0）；放 addr2 会读到当前方案
+      await sendWait(CMD_READ,TYPE_EQ,ch,0,[],1200,g);
     }
     setLoadingMsg('正在恢复主设置…');
     await send(CMD_WRITE,TYPE_SYS,0x90,0,vals);
@@ -1043,6 +1044,28 @@ async function readDelays(){
   }catch(err){ toast('读取失败: '+errText(err)); }
   finally{ hideLoading(); }
 }
+// 把 5 个喇叭的延时(f699e, chBlock[4..5])全部归零：只改这两字节，其余 6 字节保留设备原值
+async function resetDelays(){
+  if(!S.connected){ toast('请先连接设备'); return; }
+  if(!S.p.chBlockLoaded){ toast('请先同步设备数据'); return; }
+  if(delayReading || S.syncing){ toast('正在读取，请稍候'); return; }
+  if(typeof sfWriting!=='undefined' && sfWriting){ toast('声场正在写入，请稍候'); return; }
+  delayReading=true;
+  const btn=$('btnDelayReset'); if(btn) btn.disabled=true;
+  try{
+    for(const {ch} of SPK_SW){
+      const blk=S.p.chBlock[ch].slice();
+      blk[4]=0; blk[5]=0;                       // 16位 little-endian 延时 = 0
+      await send(CMD_WRITE,TYPE_EQ,ch,31,blk.map(u8));  // addr2=31 写整块8字节
+      S.p.chBlock[ch]=blk;
+      S.chDelayBase[ch]=0;                      // 同步基准也归零，避免全局声场再按旧值叠加
+    }
+    S.delayReadAt=Date.now();
+    renderDelay(); renderSoundField();
+    toast('已把 5 个喇叭延时归零');
+  }catch(err){ toast('归零失败: '+errText(err)); }
+  finally{ delayReading=false; if(btn) btn.disabled=false; }
+}
 
 // ---------- 渲染 ----------
 function renderAll(){ renderHome();renderSources();renderSysParams();renderInputGain();renderSoundField();renderSpeakers();renderDelay(); }
@@ -1242,6 +1265,7 @@ $('btnShowAll').onclick=()=>connect(true);
 $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
 $('btnDelayRefresh').onclick=readDelays;
+$('btnDelayReset').onclick=resetDelays;
 $('delayUnitSeg').addEventListener('click',e=>{
   const b=e.target.closest('button[data-unit]'); if(!b) return;
   delayUnit=b.dataset.unit;
