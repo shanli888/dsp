@@ -712,8 +712,16 @@ async function applySoundField(srcL,srcR,vals){
   // 逐通道发送受影响的组
   for(const ch of changed33) await writeMixGroup(ch,33);
   for(const ch of changed34) await writeMixGroup(ch,34);
+  // 写后回读校验：确认目标源混音值真正落到设备（蓝牙/OTG 排障用）
+  let vmsg='';
+  try{
+    await delay(300);
+    const ok=await sendWait(CMD_READ,TYPE_EQ,0,0,[0,0,0,0,0,0,0,0],1200);
+    const e0=vals[0]||{l:0,r:0};
+    vmsg=` | 回读CH1 项${srcL}/${srcR}=${S.p.mix[0][srcL]}/${S.p.mix[0][srcR]} 期望=${Math.round(e0.l)}/${Math.round(e0.r)}${ok?'':'超时'}`;
+  }catch(e){ vmsg=' | 回读失败:'+errText(e); }
   renderSoundField();
-  toast('声场已写入设备');
+  toast('声场已写入'+vmsg, 5000);
 }
 
 // ---------- 首页设备概览 ----------
