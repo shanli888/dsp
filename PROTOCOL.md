@@ -63,3 +63,48 @@ A2 A2 A3 | cmd | h | i | type | addr1 | addr2 | j | k | len_lo | len_hi | payloa
 
 ## 写入参数
 修改后沿用 type/addr 结构，cmd=179，把对应字段打包进 payload 发送。
+
+## 本地导入调音方案（.dspSingle）
+PC 调音工具导出的 `.dspSingle` 是 JSON，字段与原 APK 内部模型 `b.a.f668b[ch]` / `b.a.f669c`
+一一对应，可按 `k/b4.java` 的整包布局写回设备。
+
+### 文件结构
+```
+info: {DeviceName, McuVersion, FileType}          // DeviceName 含 F68
+system: {inputSource, mainVol, HighVOL, AUXVOL, BTVOL, CoaxialVOL, PlayerVOL, USBVOL, ...}
+outPuts.outPut[8]: 每通道 {
+  EQ[31]: {freq, level, bw, shfDb, type},          // level 基准 600=0dB
+  mute, polar, gain, delay, polarS,
+  hFreq, hFilter, hLevel, lFreq, lFilter, lLevel,   // 分频
+  IN1Vol..IN19Vol,                                  // 混音矩阵
+  AllPassType, AllPassQ, AllPassHz
+}
+```
+
+### 通道整包 payload（296 字节，cmd=179 type=3 addr1=ch addr2=0 group=0）
+布局来自 APK `k/b4.java` 序列化（`e.java` case 31/32/33/34/35 与之对应）：
+```
+[0..247]   31 段 EQ × 8B: freq(16LE) level(16LE) bw(16LE) shfDb(1) type(1)
+[248]      f696b mute（喇叭开关，0=关）
+[249]      f697c polar（相位）
+[250..251] f698d gain   (16LE, ÷10 = dB)
+[252..253] f699e delay  (16LE, 48步=1ms)
+[254..255] f700f polarS (16LE)
+[256..257] f701g hFreq  (16LE)；[258] hFilter；[259] hLevel
+[260..261] f704j lFreq  (16LE)；[262] lFilter；[263] lLevel
+[264..280] f707m,f708n,o..C = IN1Vol..IN17Vol（混音项 0..16）
+[281]      F = AllPassType
+[282..283] G = AllPassQ (16LE)
+[284..285] H = AllPassHz (16LE)
+[286]      D = IN18Vol；[287] E = IN19Vol
+```
+- `group=0` 表示写入当前生效配置（`b4.java` 保存方案时用 group=方案号写到存储槽）。
+- 逐字段回退写入（当整包未落到当前配置时）：addr2=0..30 每段 EQ 8B；
+  addr2=31 写 [248..255]；addr2=32 写 [256..263]；addr2=33 写 [264..271]；
+  addr2=34 写 [272..279]；addr2=35 写 `[C,D,E,F,G_lo,G_hi,H_lo,H_hi]`（见 `e.java` case35）。
+- 应用后回读 CH1 整包校验 gain/delay/EQ[0]，与期望不符自动回退逐字段写入。
+
+### 系统参数写入
+- `0x90` payload[0]=inputSource(srcMode)、[2..3]=mainVol(16LE, ÷2=dB)，其余保留设备读回值。
+- `0x92` payload[0..5]=HighVOL/AUXVOL/BTVOL/CoaxialVOL/PlayerVOL/USBVOL（对应 `k/x4.java` B..G），
+  [6..7] 保留设备值。

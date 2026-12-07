@@ -291,6 +291,24 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10.5px;background:var(--panel2);
   color:var(--sub);border:1px solid var(--line);margin-left:6px}
 
+/* 本地导入 */
+.import-row{margin-top:12px}
+.import-row[hidden]{display:none}
+.import-card{position:relative}
+.import-card .rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:6px;
+  color:var(--dim);font-size:15px;line-height:22px;text-align:center;z-index:1}
+.import-card .rm:active{background:var(--line);color:var(--err)}
+.import-info{max-height:46vh;overflow-y:auto;font-size:12.5px;line-height:1.6;color:var(--sub);
+  margin-bottom:16px}
+.import-info .ii-h{color:var(--txt);font-weight:650;font-size:13.5px;margin:2px 0 8px}
+.import-info .ii-sec{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);
+  color:var(--txt);font-weight:600}
+.import-info .ii-row{display:flex;justify-content:space-between;gap:10px;padding:1px 0}
+.import-info .ii-row b{color:var(--txt);font-variant-numeric:tabular-nums;font-weight:600}
+.import-info .ii-note{margin-top:10px;color:var(--warn);font-size:11.5px}
+.import-actions{display:flex;gap:10px}
+.import-actions .btn{flex:1}
+
 /* 隐藏调试与提示信息：仅视觉隐藏，保留 DOM 避免 JS 引用报错 */
 .badge, .card .desc, .hint, .sf-srclbl, .dbg, .sf-sliders .slider-head{display:none!important}
 </style>
@@ -343,6 +361,13 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <h2>预设配置 <span class="badge">点击调用</span></h2>
       <p class="desc">点击设备内存储的调音方案，立即切换到该配置</p>
       <div class="groups" id="homeGroups"></div>
+      <div class="import-row">
+        <button class="btn ghost" id="btnImport">从本地导入调音方案</button>
+        <input type="file" id="importFile" accept=".dspSingle,.json,application/json" hidden>
+      </div>
+      <div class="import-row" id="importedRow" hidden>
+        <button class="btn ghost" id="btnReapply">↻ 再次应用「<span id="importedName"></span>」</button>
+      </div>
     </div>
     <div class="card">
       <h2>声场调节 <span class="badge">混音矩阵</span></h2>
@@ -442,6 +467,16 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <h3 id="modalTitle">提示</h3>
     <p id="modalMsg"></p>
     <button class="btn" id="modalOk">确定</button>
+  </div>
+</div>
+<div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+  <div class="modal-box">
+    <h3 id="importTitle">调音方案预览</h3>
+    <div class="import-info" id="importInfo"></div>
+    <div class="import-actions">
+      <button class="btn ghost" id="importCancel">取消</button>
+      <button class="btn" id="importApply">应用到设备</button>
+    </div>
   </div>
 </div>
 <div class="modal" id="loadingModal" role="dialog" aria-modal="true" aria-labelledby="loadingTitle" aria-describedby="loadingMsg" tabindex="-1">
