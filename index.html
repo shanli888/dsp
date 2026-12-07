@@ -309,6 +309,9 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .import-info .ii-note{margin-top:10px;color:var(--warn);font-size:11.5px}
 .import-actions{display:flex;gap:10px}
 .import-actions .btn{flex:1}
+.preset-actions{display:flex;flex-direction:column;gap:10px}
+.preset-actions .btn{width:100%}
+@media(min-width:480px){.preset-actions{flex-direction:row;flex-wrap:wrap}.preset-actions .btn{flex:1;min-width:120px}}
 
 /* 隐藏调试与提示信息：仅视觉隐藏，保留 DOM 避免 JS 引用报错 */
 .badge, .card .desc, .hint, .sf-srclbl, .dbg, .sf-sliders .slider-head{display:none!important}
@@ -359,8 +362,8 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
   <!-- 调音 -->
   <section class="page" id="page-tune">
     <div class="card">
-      <h2>预设配置 <span class="badge">点击调用</span></h2>
-      <p class="desc">点击设备内存储的调音方案，立即切换到该配置</p>
+      <h2>预设配置 <span class="badge">点击操作</span></h2>
+      <p class="desc">点击方案格子后选择：调用该方案 / 保存当前方案到该槽 / 导出当前方案</p>
       <div class="groups" id="homeGroups"></div>
       <div class="import-row">
         <button class="btn ghost" id="btnImport">从本地导入调音方案</button>
@@ -469,6 +472,18 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <h3 id="modalTitle">提示</h3>
     <p id="modalMsg"></p>
     <button class="btn" id="modalOk">确定</button>
+  </div>
+</div>
+<div class="modal" id="presetModal" role="dialog" aria-modal="true" aria-labelledby="presetActionTitle">
+  <div class="modal-box">
+    <h3 id="presetActionTitle">预置方案</h3>
+    <p class="desc" id="presetActionDesc" style="margin:8px 0 16px"></p>
+    <div class="preset-actions">
+      <button class="btn" id="presetActCall">调用</button>
+      <button class="btn ghost" id="presetActSave">保存当前方案</button>
+      <button class="btn ghost" id="presetActExport">导出当前方案</button>
+    </div>
+    <button class="btn ghost" id="presetActCancel" style="width:100%;margin-top:10px">取消</button>
   </div>
 </div>
 <div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importTitle">

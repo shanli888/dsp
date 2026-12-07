@@ -448,6 +448,8 @@ function parse86(grp,P){
   }
   let s=gbkDecode(bytes).replace(/\0/g,'').replace(/[\x00-\x1f\x7f]/g,'').trim();
   S.p.groups[g]=s || ('预置 '+g);
+  if(!S.p.groupBytes) S.p.groupBytes={};
+  S.p.groupBytes[g]=P.slice(0,16);
   logLine('sys',`方案${g}: ${S.p.groups[g]} (grp=${grp} raw ${P.slice(0,16).map(hex).join(' ')})`);
   renderHome();
 }
@@ -674,6 +676,49 @@ async function recallPreset(g){
     hideLoading();
   }
 }
+/** 保存当前生效方案到设备的某个预设槽（复刻原厂 a4/b4.java 的"存储"流程） */
+async function savePreset(g){
+  if(!S.connected){ toast('请先连接设备'); return; }
+  if(g<1||g>6) return;
+  if(!showLoading('正在保存方案','正在把当前方案保存到预置 '+g+'，请稍候…')) return;
+  try{
+    setLoadingMsg('正在写入方案名（预置 '+g+'）…');
+    // 原厂：cmd=179 type=4 addr=134(0x86) group=槽号 len=16，payload 为 GBK 名称(最多13字节)
+    // 浏览器无 GBK 编码器；ASCII 名按字节写入，中文退化为保留原名称（不破坏参数）
+    let nameBytes=Array(16).fill(0);
+    const nm=(S.p.groups&&S.p.groups[g])||('预置 '+g);
+    const ascii=nm.replace(/[^\x20-\x7e]/g,'').slice(0,13);
+    if(ascii){ for(let i=0;i<ascii.length;i++) nameBytes[i]=ascii.charCodeAt(i)&0xff; }
+    else { // 名称非 ASCII：沿用设备已读回的字节，避免写坏
+      const old=S.p.groupBytes&&S.p.groupBytes[g];
+      if(old) nameBytes=old.slice(0,16);
+    }
+    await send(CMD_WRITE,TYPE_SYS,0x86,0,nameBytes,g);
+
+    // 从当前内存重建 8 通道整包，保证写入的是最新参数（含未同步的 EQ 调整）
+    let base=null;
+    try{ base=JSON.parse(localStorage.getItem('dspImportedTune')||'null'); }catch(_){}
+    const baseChans=(base&&base.outPuts&&base.outPuts.outPut)||[];
+    for(let ch=0;ch<8;ch++){
+      setLoadingMsg('正在保存 CH'+(ch+1)+'/8 到预置 '+g+'…');
+      const c=channelFromState(ch,baseChans[ch]);
+      const P=buildChannelPayload(c);
+      // 原厂：cmd=179 type=3 addr=通道 group=槽号 len=296
+      await send(CMD_WRITE,TYPE_EQ,ch,0,P,g);
+      S.p.pktP[ch]=P.slice();
+    }
+    // 重新读取该槽名称，确认写入
+    try{ await sendWait(CMD_READ,TYPE_SYS,0x86,0,[],900,g); }catch(_){}
+    toast('已保存当前方案到预置 '+g);
+    logLine('sys','【保存】当前方案已写入预置 '+g+'（方案名+8通道整包）');
+    renderHome();
+  }catch(e){
+    toast('保存失败: '+errText(e),3500);
+  }finally{
+    hideLoading();
+  }
+}
+
 // ---------- 从本地导入 .dspSingle 调音方案 ----------
 // 文件格式（PC 调音工具导出，JSON）：
 //   info {DeviceName,McuVersion,FileType}
@@ -1466,10 +1511,23 @@ function updateEqInfo(){
 }
 
 // ---------- 事件绑定 ----------
+let presetActionGroup=0;
+function openPresetMenu(g){
+  presetActionGroup=g;
+  const nm=(S.p.groups&&S.p.groups[g])||('预置 '+g);
+  $('presetActionTitle').textContent='预置 '+g;
+  $('presetActionDesc').textContent='方案：'+nm+'。请选择操作：';
+  $('presetModal').classList.add('show');
+}
+function closePresetMenu(){ $('presetModal').classList.remove('show'); }
 $('homeGroups').addEventListener('click',e=>{
   const cell=e.target.closest('.preset[data-g]'); if(!cell)return;
-  recallPreset(parseInt(cell.dataset.g,10));
+  openPresetMenu(parseInt(cell.dataset.g,10));
 });
+$('presetActCancel').onclick=closePresetMenu;
+$('presetActCall').onclick=()=>{ const g=presetActionGroup; closePresetMenu(); recallPreset(g); };
+$('presetActSave').onclick=()=>{ const g=presetActionGroup; closePresetMenu(); savePreset(g); };
+$('presetActExport').onclick=()=>{ closePresetMenu(); exportDspSingle(); };
 $('btnConnect').onclick=()=>connect(false);
 // 右上角状态点击：已连接时断开连接；未连接时直接打开蓝牙选择弹窗
 $('statusChip').onclick=()=>{
