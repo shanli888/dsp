@@ -292,7 +292,8 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
   color:var(--sub);border:1px solid var(--line);margin-left:6px}
 
 /* 本地导入 */
-.import-row{margin-top:12px}
+.import-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.import-row .btn{flex:1;min-width:140px}
 .import-row[hidden]{display:none}
 .import-card{position:relative}
 .import-card .rm{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:6px;
@@ -363,6 +364,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <div class="groups" id="homeGroups"></div>
       <div class="import-row">
         <button class="btn ghost" id="btnImport">从本地导入调音方案</button>
+        <button class="btn ghost" id="btnExport">导出当前方案</button>
         <input type="file" id="importFile" accept="*/*" hidden>
       </div>
       <div class="import-row" id="importedRow" hidden>

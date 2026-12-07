@@ -90,6 +90,8 @@ const S = {
     eq: Array.from({length:8},()=>Array.from({length:31},()=>({freq:1000,gain:400,q:4,a:0,b:0}))),
     // 通道级参数 [通道][31..]
     chParam: Array.from({length:8},()=>Array(10).fill(0)),
+    // 设备读回的整包原始字节 [通道][296]，用于导出与再次写入（分频/AllPass 等字段只在此完整保存）
+    pktP: Array.from({length:8},()=>null),
     // addr2=31 通道参数块 8 字节 [f696b喇叭开关, f697c相位, f698d×2, f699e×2(延时), f700f×2]
     chBlock: Array.from({length:8},()=>[1,0,0,0,0,0,0,0]),
     chBlockLoaded: false,   // 是否已从设备读到通道参数块
@@ -360,6 +362,8 @@ function handleRpt(r){
         S.p.eq[r.addr1][b]={freq:le16([P[o],P[o+1]]),gain:le16([P[o+2],P[o+3]]),
           q:le16([P[o+4],P[o+5]]),a:P[o+6],b:P[o+7]};
       }
+      // 缓存整包原始字节，供导出/再次写入使用（分频与 AllPass 只在这份数据里完整）
+      if(P.length>=288) S.p.pktP[r.addr1]=Array.from(P.slice(0,296));
       // 同一整包尾部含 24 个混音值 (EQ 31*8=248, 分频16, 混音从 264 起)
       // 混音项 0..16 位于 P[264..280]，其余按设备实际布局
       if(P.length>=281){
@@ -806,6 +810,7 @@ async function applyDspSingle(cfg){
     // 更新本地缓存，使页面与设备一致
     for(let ch=0;ch<8;ch++){
       const c=chans[ch], P=buildChannelPayload(c);
+      S.p.pktP[ch]=P.slice();   // 整包缓存同步更新，供导出使用
       for(let b=0;b<31;b++){
         const o=b*8;
         S.p.eq[ch][b]={freq:le16([P[o],P[o+1]]),gain:le16([P[o+2],P[o+3]]),
@@ -823,6 +828,99 @@ async function applyDspSingle(cfg){
     logLine('er','【导入】应用失败: '+errText(e));
     toast('应用失败: '+errText(e),3500);
   }finally{ hideLoading(); }
+}
+
+// ---------- 导出当前方案为 .dspSingle ----------
+// 与 buildChannelPayload 完全对称：优先取设备读回的整包字节(分频/AllPass 只在此完整)，
+// 再用内存中用户可编辑的最新值(EQ/通道块/混音/系统)覆盖，保证导出即可再次导入。
+const DS_DEFAULT_SYS = {
+  inputSource:0, RemOutTimer:0, mainVol:100, IsAPEn:1, MainvolMuteFlg:1, IsAutoBT:0, Ismixer:0,
+  out1SpkType:6, out2SpkType:12, out3SpkType:15, out4SpkType:18, out5SpkType:21, out6SpkType:0,
+  out7SpkType:22, out8SpkType:23, out9SpkType:14, out10SpkType:17, out11SpkType:22, out12SpkType:23,
+  none2:93, none3:2, none4:0, none5:0, DynamicEQHolder:1, DynamicEQQ:4, DynamicEQHz:0, DynamicEQdb:0,
+  HighVOL:100, AUXVOL:100, BTVOL:100, CoaxialVOL:100, PlayerVOL:100, USBVOL:100,
+  Brightness:100, Spectrum:0, Playbackmode:0, Shutdowndelay:0, Waitmode:0, Noise:0, language:0,
+  Reverse:30, CEffect:1, SEffect:0, Autosource:1, attenuation:0, Bootsource:4, Sourbit:127, Pawss:'0',
+  UserGropName:[0,1,2,3,4,5].map(()=>({name:Array(16).fill(0)}))
+};
+const DS_DEFAULT_NAME=[20,0,20,0,20,0,32,32];
+
+/** 从当前内存 + 整包缓存还原一个通道对象（字段与 .dspSingle 一致） */
+function channelFromState(ch, baseCh){
+  const P=S.p.pktP[ch], eq=S.p.eq[ch]||[], blk=S.p.chBlock[ch], mix=S.p.mix[ch];
+  const c={EQ:[]};
+  for(let b=0;b<31;b++){
+    const e=eq[b], o=b*8;
+    c.EQ.push({
+      freq: e&&num(e.freq,0)?num(e.freq):(P?le16([P[o],P[o+1]]):1000),
+      level: e&&num(e.gain,0)?num(e.gain):(P?le16([P[o+2],P[o+3]]):DS_EQ_BASE),
+      bw: e&&num(e.q,0)?num(e.q):(P?le16([P[o+4],P[o+5]]):14),
+      shfDb: e&&e.a!==undefined?e.a:(P?P[o+6]:0),
+      type: e&&e.b!==undefined?e.b:(P?P[o+7]:0)
+    });
+  }
+  c.mute   = blk?blk[0]:(P?P[248]:1);
+  c.polar  = blk?blk[1]:(P?P[249]:0);
+  c.gain   = blk?le16([blk[2],blk[3]]):(P?le16([P[250],P[251]]):DS_EQ_BASE);
+  c.delay  = blk?le16([blk[4],blk[5]]):(P?le16([P[252],P[253]]):0);
+  c.polarS = blk?le16([blk[6],blk[7]]):(P?le16([P[254],P[255]]):0);
+  c.hFreq  = P?le16([P[256],P[257]]):(num(baseCh&&baseCh.hFreq,20));
+  c.hFilter= P?P[258]:num(baseCh&&baseCh.hFilter,2);
+  c.hLevel = P?P[259]:num(baseCh&&baseCh.hLevel,8);
+  c.lFreq  = P?le16([P[260],P[261]]):(num(baseCh&&baseCh.lFreq,20000));
+  c.lFilter= P?P[262]:num(baseCh&&baseCh.lFilter,2);
+  c.lLevel = P?P[263]:num(baseCh&&baseCh.lLevel,8);
+  for(let m=0;m<17;m++) c['IN'+(m+1)+'Vol']= mix?num(mix[m],0):(P?P[264+m]:num(baseCh&&baseCh['IN'+(m+1)+'Vol'],0));
+  c.AllPassType = P?P[281]:num(baseCh&&baseCh.AllPassType,0);
+  c.AllPassQ    = P?le16([P[282],P[283]]):num(baseCh&&baseCh.AllPassQ,27);
+  c.AllPassHz   = P?le16([P[284],P[285]]):num(baseCh&&baseCh.AllPassHz,20);
+  c.IN18Vol = mix?num(mix[22],0):(P?P[286]:num(baseCh&&baseCh.IN18Vol,0));
+  c.IN19Vol = mix?num(mix[23],0):(P?P[287]:num(baseCh&&baseCh.IN19Vol,0));
+  c.name = (baseCh&&baseCh.name)||DS_DEFAULT_NAME;
+  return c;
+}
+
+/** 构造可再次导入的 .dspSingle 对象；返回 null 表示没有任何可调数据 */
+function buildExportCfg(){
+  let base=null;
+  try{ base=JSON.parse(localStorage.getItem('dspImportedTune')||'null'); }catch(_){}
+  const hasPkt=S.p.pktP.some(p=>Array.isArray(p)&&p.length>=288);
+  const hasImport=!!(base&&base.outPuts&&Array.isArray(base.outPuts.outPut)&&base.outPuts.outPut.length>=8);
+  if(!hasPkt && !hasImport) return null;
+  const baseChans=hasImport?base.outPuts.outPut:[];
+  const chans=[];
+  for(let ch=0;ch<8;ch++){
+    chans.push(hasPkt||baseChans[ch] ? channelFromState(ch,baseChans[ch]) : baseChans[ch]);
+  }
+  const sys=Object.assign({},DS_DEFAULT_SYS,(base&&base.system)||{});
+  sys.inputSource=num(S.p.srcMode,num(sys.inputSource,0));
+  sys.mainVol=num(S.p.master,num(sys.mainVol,100));
+  ['HighVOL','AUXVOL','BTVOL','CoaxialVOL','PlayerVOL','USBVOL'].forEach((k,i)=>{
+    if(S.p.inGain[i]!==undefined && S.p.inGain[i]!==null) sys[k]=num(S.p.inGain[i],num(sys[k],100));
+  });
+  const info={DeviceName:S.p.devModel||'DSP-F68', McuVersion:S.p.devVer||'', FileType:'single'};
+  return {info, system:sys, outPuts:{outPut:chans}};
+}
+
+function exportDspSingle(){
+  let cfg;
+  try{ cfg=buildExportCfg(); }
+  catch(e){ toast('导出失败: '+errText(e),3500); return; }
+  if(!cfg){ toast('暂无可导出的方案，请先连接设备同步或导入方案',3500); return; }
+  // 自检：生成的方案必须能被本工具再次解析
+  try{ parseDspSingle(JSON.stringify(cfg)); }
+  catch(e){ toast('导出数据校验失败: '+errText(e),3500); return; }
+  try{
+    const blob=new Blob([JSON.stringify(cfg)],{type:'application/json;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    const d=new Date(), p=n=>String(n).padStart(2,'0');
+    a.download='DSP-F68_调音方案_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.dspSingle';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+    toast('已导出调音方案文件');
+  }catch(e){ toast('导出失败: '+errText(e),3500); }
 }
 
 async function write91(){
@@ -1323,6 +1421,7 @@ $('btnDelayReset').onclick=resetDelays;
 // 本地导入调音方案
 let pendingImport=null;
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
+$('btnExport').onclick=()=>exportDspSingle();
 $('importFile').addEventListener('change',async e=>{
   const file=e.target.files && e.target.files[0];
   e.target.value='';  // 允许重复选择同一文件
