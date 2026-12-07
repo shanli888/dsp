@@ -85,7 +85,7 @@ const S = {
     inGain: [0,0,0,0,0,0,0,0],
     // addr 0x96 / 0x97
     group96: [0,0,0,0,0,0,0,0],
-    bypass: 0, soundField: 0, group97: [0,0,0,0],
+    bypass: 0, soundField: 0, group97: [0,0], pw97: [0,0,0,0],
     // EQ [通道][频段] = {freq, gain, q, a, b}
     eq: Array.from({length:8},()=>Array.from({length:31},()=>({freq:1000,gain:400,q:4,a:0,b:0}))),
     // 通道级参数 [通道][31..]
@@ -415,7 +415,15 @@ function parse96(P){
 }
 function parse97(P){
   if(P.length<4) return;
-  S.p.bypass=P[0]; S.p.soundField=P[1]; S.p.group97=[P[2],P[3],P[4]||0,P[5]||0];
+  // 原厂 0x97 payload 共 8 字节：[0]=R(旁路) [1]=S(声场) [2]=T [3]=U [4..7]=V(密码 int32 小端)
+  // 之前误把 [4][5] 当成 group97[2][3]，导致密码区被错误回写、原厂 App 判定为"方案已加密"
+  S.p.bypass=P[0]; S.p.soundField=P[1];
+  S.p.group97=[P[2]||0, P[3]||0];
+  S.p.pw97=[P[4]||0, P[5]||0, P[6]||0, P[7]||0];
+  // 若设备已加密（密码区非 0），在日志提示，便于排查
+  const pw=S.p.pw97;
+  if((pw[0]||pw[1]||pw[2]||pw[3]) && !(pw[0]===0x30&&pw[1]===0x30&&pw[2]===0x30&&pw[3]===0x30))
+    logLine('sys','检测到设备方案加密标志（0x97 密码区非 0），导入方案时将清除');
   renderToggles();
 }
 // GBK 解码（浏览器 TextDecoder 支持 gbk）
@@ -769,7 +777,13 @@ async function applyDspSingle(cfg){
     logLine('sys','【导入】音源音量写入: '+P92.slice(0,6).join('/'));
 
     setLoadingMsg('正在写入系统开关（'+(++done)+'/'+TOTAL+'）…');
-    await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1]].map(u8));
+    // 关键修复：0x97 写满 8 字节，密码区 [4..7] 清零。
+    // 原厂 App 把 0x97 的 V 字段（4 字节小端整数）当作方案加密密码，非 0 即提示"方案被加密"。
+    // 之前只写 4 字节、残留旧密码，导致导入后原厂 App 读回判定加密。清零后方案为未加密状态。
+    await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1],0,0,0,0].map(u8));
+    // 同步内存中的密码区为已清零，避免之后 write97 又把旧密码写回
+    S.p.pw97=[0,0,0,0];
+    logLine('sys','【导入】0x97 系统开关写入（8字节，密码区已清零→未加密）');
 
     // 8 通道整包写入：cmd=179,type=3,addr1=ch,addr2=0,len=296（复刻 k/b4.java 的整包序列化）
     // 注意 group 保持 0 = 写入当前生效配置（k/b4.java 用 group=方案号写到存储槽）
@@ -933,7 +947,10 @@ async function write92(){
   toast('音源音量已写入');
 }
 async function write97(){
-  await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1]]);
+  // 写满 8 字节：前 4 字节为 R/S/T/U 开关，后 4 字节为密码区。
+  // 这里保留设备原密码（S.p.pw97），只在"导入方案"时主动清零，避免日常切换开关误清用户密码。
+  const pw=S.p.pw97||[0,0,0,0];
+  await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1],pw[0],pw[1],pw[2],pw[3]].map(u8));
 }
 async function writeEqBand(ch,band){
   const e=S.p.eq[ch][band];
