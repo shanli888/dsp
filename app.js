@@ -921,20 +921,66 @@ function exportDspSingle(){
   try{ cfg=buildExportCfg(); }
   catch(e){ toast('导出失败: '+errText(e),3500); return; }
   if(!cfg){ toast('暂无可导出的方案，请先连接设备同步或导入方案',3500); return; }
+  const text=JSON.stringify(cfg);
   // 自检：生成的方案必须能被本工具再次解析
-  try{ parseDspSingle(JSON.stringify(cfg)); }
+  try{ parseDspSingle(text); }
   catch(e){ toast('导出数据校验失败: '+errText(e),3500); return; }
-  try{
-    const blob=new Blob([JSON.stringify(cfg)],{type:'application/json;charset=utf-8'});
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  const fname='DSP-F68_调音方案_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.dspSingle';
+
+  // 第一优先：Web Share API（iOS Safari / 微信内置浏览器的可靠路径）。
+  // 弹出系统分享菜单 → 选"存储到文件"即可保存；传统 a.download 在 iOS WKWebView 会静默失败。
+  const doShare=async(blob)=>{
+    if(!navigator.share || !navigator.canShare) return false;
+    try{
+      const file=new File([blob],fname,{type:'application/json'});
+      if(!navigator.canShare({files:[file]})) return false;
+      await navigator.share({files:[file], title:'DSP-F68 调音方案', text:'调音方案文件'});
+      return true; // 用户完成分享（含取消也视为已处理，避免重复弹下载）
+    }catch(e){
+      // AbortError = 用户主动取消分享，不再降级
+      if(e && e.name==='AbortError') return true;
+      return false;
+    }
+  };
+  // 第二优先：传统 a.download（桌面 Chrome/Edge 有效）
+  const doDownload=(blob)=>{
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
-    a.href=url;
-    const d=new Date(), p=n=>String(n).padStart(2,'0');
-    a.download='DSP-F68_调音方案_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.dspSingle';
+    a.href=url; a.download=fname;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),2000);
-    toast('已导出调音方案文件');
-  }catch(e){ toast('导出失败: '+errText(e),3500); }
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    return true;
+  };
+
+  (async()=>{
+    const blob=new Blob([text],{type:'application/json;charset=utf-8'});
+    // iOS / 移动端优先系统分享
+    const isMobile=/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||navigator.standalone||(window.navigator&&window.navigator.standalone);
+    if(isMobile){
+      if(await doShare(blob)){ toast('已调起系统分享，请选择「存储到文件」',4000); return; }
+    }
+    try{ if(doDownload(blob)){ toast('已开始下载：'+fname,3500); return; } }
+    catch(e){}
+    // 兜底：都不可用时，弹窗给出明确指引 + 可复制的 JSON 文本
+    showExportFallback(fname,text);
+  })().catch(e=>{
+    toast('导出失败: '+errText(e),3500);
+  });
+}
+
+// 导出兜底弹窗：移动端浏览器不支持文件下载时，让用户复制内容自行保存
+function showExportFallback(fname,text){
+  $('modalTitle').textContent='导出方案';
+  $('modalMsg').innerHTML=
+    '当前浏览器不支持直接保存文件。<br><br>'+
+    '<b>iPhone 用户</b>：请用 Safari 打开本页面后重试，点击导出后选择「存储到文件」。<br>'+
+    '<b>微信内打开</b>：请点右上角「···」→「在浏览器打开」后重试。<br><br>'+
+    '也可长按下方文本框全选复制内容，粘贴到备忘录另存为 <code>'+fname+'</code>。'+
+    '<textarea id="exportText" readonly style="width:100%;height:120px;margin-top:10px;font-size:11px">'+text.replace(/</g,'&lt;')+'</textarea>';
+  $('modal').classList.add('show');
+  // 让文本框可选中复制
+  const ta=$('exportText'); if(ta){ ta.readOnly=false; ta.focus(); ta.select(); ta.readOnly=true; }
 }
 
 async function write91(){
