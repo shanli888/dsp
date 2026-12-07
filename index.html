@@ -486,6 +486,19 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     <button class="btn ghost" id="presetActCancel" style="width:100%;margin-top:10px">取消</button>
   </div>
 </div>
+<div class="modal" id="nameModal" role="dialog" aria-modal="true" aria-labelledby="nameTitle">
+  <div class="modal-box">
+    <h3 id="nameTitle">方案名称</h3>
+    <p class="desc" id="nameDesc" style="margin:8px 0 12px"></p>
+    <input id="nameInput" type="text" maxlength="13" placeholder="输入方案名称（中文最多约6字）" autocomplete="off"
+      style="width:100%;box-sizing:border-box;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg2,#0d1420);color:var(--text,#e8eef7);font-size:15px">
+    <p class="desc" style="margin:8px 0 16px;font-size:12px">最多 13 字节（英文/数字 13 字符，中文约 6 字）。留空则沿用当前名称。</p>
+    <div class="preset-actions">
+      <button class="btn ghost" id="nameCancel">取消</button>
+      <button class="btn" id="nameOk">保存方案</button>
+    </div>
+  </div>
+</div>
 <div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importTitle">
   <div class="modal-box">
     <h3 id="importTitle">调音方案预览</h3>

@@ -431,6 +431,48 @@ function gbkDecode(bytes){
   try{ return new TextDecoder('gbk').decode(new Uint8Array(bytes)); }
   catch(e){ return bytes.map(b=>String.fromCharCode(b)).join(''); }
 }
+// GBK 编码：浏览器无 TextEncoder('gbk')，用 TextDecoder 反向建表（首次调用时构建并缓存）
+let _gbkEncTable=null;
+function buildGbkEncTable(){
+  if(_gbkEncTable) return _gbkEncTable;
+  const table=Object.create(null);
+  const seq=[];
+  for(let b1=0x81;b1<=0xfe;b1++) for(let b2=0x40;b2<=0xfe;b2++){
+    if(b2===0x7f) continue;
+    seq.push([b1,b2]);
+  }
+  let txt='';
+  try{
+    const buf=new Uint8Array(seq.length*2);
+    for(let i=0;i<seq.length;i++){ buf[i*2]=seq[i][0]; buf[i*2+1]=seq[i][1]; }
+    txt=new TextDecoder('gbk').decode(buf);
+  }catch(_){}
+  if(txt.length===seq.length){
+    for(let i=0;i<seq.length;i++){
+      const ch=txt[i];
+      if(ch && ch!=='\ufffd' && !(ch in table)) table[ch]=seq[i];
+    }
+  }else{
+    try{
+      const dec=new TextDecoder('gbk'), one=new Uint8Array(2);
+      for(const s of seq){ one[0]=s[0]; one[1]=s[1];
+        const c=dec.decode(one);
+        if(c.length===1 && c!=='\ufffd' && !(c in table)) table[c]=s;
+      }
+    }catch(_){}
+  }
+  _gbkEncTable=table;
+  return table;
+}
+function gbkEncode(str){
+  const t=buildGbkEncTable(), out=[];
+  for(const ch of String(str)){
+    const cp=ch.codePointAt(0);
+    if(cp<0x80) out.push(cp);
+    else{ const b=t[ch]; if(b) out.push(b[0],b[1]); else out.push(0x3f); }
+  }
+  return out;
+}
 // 设备型号字符串 (addr 0x88): payload[0..] 为型号, 如 DSP-F680-MK1-V3.3
 function parse88(P){
   const s=gbkDecode(P).replace(/\0/g,'').trim();
@@ -677,21 +719,26 @@ async function recallPreset(g){
   }
 }
 /** 保存当前生效方案到设备的某个预设槽（复刻原厂 a4/b4.java 的"存储"流程） */
-async function savePreset(g){
+async function savePreset(g, customName){
   if(!S.connected){ toast('请先连接设备'); return; }
   if(g<1||g>6) return;
   if(!showLoading('正在保存方案','正在把当前方案保存到预置 '+g+'，请稍候…')) return;
   try{
     setLoadingMsg('正在写入方案名（预置 '+g+'）…');
     // 原厂：cmd=179 type=4 addr=134(0x86) group=槽号 len=16，payload 为 GBK 名称(最多13字节)
-    // 浏览器无 GBK 编码器；ASCII 名按字节写入，中文退化为保留原名称（不破坏参数）
+    // 复刻 k/b4.java：GBK 编码 → 超过 13 字节截断，且若末尾残留半个汉字(高字节>=160 且奇数个)则清掉
     let nameBytes=Array(16).fill(0);
-    const nm=(S.p.groups&&S.p.groups[g])||('预置 '+g);
-    const ascii=nm.replace(/[^\x20-\x7e]/g,'').slice(0,13);
-    if(ascii){ for(let i=0;i<ascii.length;i++) nameBytes[i]=ascii.charCodeAt(i)&0xff; }
-    else { // 名称非 ASCII：沿用设备已读回的字节，避免写坏
-      const old=S.p.groupBytes&&S.p.groupBytes[g];
-      if(old) nameBytes=old.slice(0,16);
+    const nm = (typeof customName==='string' && customName.trim())
+      ? customName.trim()
+      : ((S.p.groups&&S.p.groups[g])||('预置 '+g));
+    let enc=[];
+    try{ enc=gbkEncode(nm); }catch(_){ enc=[]; }
+    if(enc.length>13){
+      let hi=0;
+      for(let i=0;i<13;i++){ nameBytes[i]=enc[i]&0xff; if((enc[i]&0xff)>=160) hi++; }
+      if(hi%2===1 && nameBytes[12]>=160) nameBytes[12]=0;
+    }else{
+      for(let i=0;i<enc.length;i++) nameBytes[i]=enc[i]&0xff;
     }
     await send(CMD_WRITE,TYPE_SYS,0x86,0,nameBytes,g);
 
@@ -707,10 +754,13 @@ async function savePreset(g){
       await send(CMD_WRITE,TYPE_EQ,ch,0,P,g);
       S.p.pktP[ch]=P.slice();
     }
-    // 重新读取该槽名称，确认写入
+    // 立即更新本地名字缓存，界面马上显示新名；再重新读取确认写入
+    if(!S.p.groupBytes) S.p.groupBytes={};
+    S.p.groupBytes[g]=nameBytes.slice(0,16);
+    S.p.groups[g]=gbkDecode(nameBytes.filter(b=>b!==0)).replace(/[\x00-\x1f\x7f]/g,'').trim()||('预置 '+g);
     try{ await sendWait(CMD_READ,TYPE_SYS,0x86,0,[],900,g); }catch(_){}
-    toast('已保存当前方案到预置 '+g);
-    logLine('sys','【保存】当前方案已写入预置 '+g+'（方案名+8通道整包）');
+    toast('已保存当前方案到预置 '+g+'（名称：'+S.p.groups[g]+'）');
+    logLine('sys','【保存】当前方案已写入预置 '+g+'（方案名「'+S.p.groups[g]+'」+8通道整包）');
     renderHome();
   }catch(e){
     toast('保存失败: '+errText(e),3500);
@@ -787,48 +837,24 @@ function importSummary(cfg){
   }).join('');
   return `<div class="ii-h">${info.DeviceName||'DSP-F68'} · 调音方案</div>`+
     `<div class="ii-row"><span>文件类型</span><b>${info.FileType||'single'}</b></div>`+
-    `<div class="ii-row"><span>输入音源</span><b>${src}</b></div>`+
-    `<div class="ii-row"><span>主音量</span><b>${(num(sys.mainVol)/2).toFixed(1)} dB</b></div>`+
-    `<div class="ii-row"><span>音源音量</span><b>${vols.join(' / ')}</b></div>`+
-    `<div class="ii-sec">8 路输出通道</div>${rows}`+
-    `<div class="ii-note">应用将覆盖设备当前的 EQ、分频、混音、增益、延时、喇叭开关及音源/主音量设置，请确认无误后再应用。</div>`;
+    `<div class="ii-row"><span>文件音源</span><b>${src} <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
+    `<div class="ii-row"><span>文件主音量</span><b>${(num(sys.mainVol)/2).toFixed(1)} dB <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
+    `<div class="ii-row"><span>文件音源音量</span><b>${vols.join(' / ')} <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
+    `<div class="ii-sec">8 路输出通道（将被写入）</div>${rows}`+
+    `<div class="ii-note">本次只写入通道级参数：EQ、增益、延时、静音/相位、分频、混音、AllPass。`+
+    `设备的音源选择、主音量、音源音量、系统开关与方案密码保持原样不动。</div>`;
 }
 
-/** 把导入的方案写入设备；顺序与原 App 保存/加载整包一致 */
+/** 把导入的方案写入设备：只写通道级调音数据（EQ/增益/延时/静音相位/分频/混音/AllPass），
+ *  系统级参数（音源、主音量、音源音量、开关、密码区）一律保持设备原值不写入。
+ *  这样原厂 App 的系统字段不会被改动，避免其把越界值当数组下标导致闪退。 */
 async function applyDspSingle(cfg){
   if(!S.connected){ toast('请先连接设备'); return; }
-  const {sys,chans}=cfg;
+  const {chans}=cfg;
   if(!showLoading('正在应用调音方案','正在准备参数，请稍候…')) return;
-  let done=0; const TOTAL=3+8; // 0x90 + 0x92 + 0x97(静音保持) + 8 通道整包
+  let done=0; const TOTAL=8; // 只写 8 通道整包，不碰任何系统参数
   try{
-    setLoadingMsg('正在写入系统主设置（1/' + TOTAL + '）…'); done++;
-    // 0x90: inputSource=f709a, mainVol=f711c(16bit), 其余保留设备读回值
-    const P90=[
-      num(sys.inputSource,S.p.srcMode), S.p.aux1,
-      num(sys.mainVol,S.p.master)&0xff,(num(sys.mainVol,S.p.master)>>8)&0xff,
-      S.p.subLevel, S.p.misc[0]||0, S.p.misc[1]||0, S.p.misc[2]||0
-    ].map(u8);
-    await send(CMD_WRITE,TYPE_SYS,0x90,0,P90);
-    S.p.srcMode=P90[0]; S.p.master=le16([P90[2],P90[3]]);
-    logLine('sys',`【导入】主设置写入: 音源=${P90[0]} 主音量=${S.p.master}`);
-
-    setLoadingMsg('正在写入音源音量（'+ (++done) +'/' + TOTAL +'）…');
-    // 0x92: B..G = 高电平/低电平/蓝牙/数字/播放器/USB，H/I 保留设备值
-    const volKeys=['HighVOL','AUXVOL','BTVOL','CoaxialVOL','PlayerVOL','USBVOL'];
-    const P92=S.p.inGain.slice(0,8);
-    volKeys.forEach((k,i)=>{ P92[i]=clamp(num(sys[k],P92[i]),0,100); });
-    await send(CMD_WRITE,TYPE_SYS,0x92,0,P92.map(u8));
-    S.p.inGain=P92;
-    logLine('sys','【导入】音源音量写入: '+P92.slice(0,6).join('/'));
-
-    setLoadingMsg('正在写入系统开关（'+(++done)+'/'+TOTAL+'）…');
-    // 关键修复：0x97 写满 8 字节，密码区 [4..7] 清零。
-    // 原厂 App 把 0x97 的 V 字段（4 字节小端整数）当作方案加密密码，非 0 即提示"方案被加密"。
-    // 之前只写 4 字节、残留旧密码，导致导入后原厂 App 读回判定加密。清零后方案为未加密状态。
-    await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1],0,0,0,0].map(u8));
-    // 同步内存中的密码区为已清零，避免之后 write97 又把旧密码写回
-    S.p.pw97=[0,0,0,0];
-    logLine('sys','【导入】0x97 系统开关写入（8字节，密码区已清零→未加密）');
+    logLine('sys','【导入】仅写入通道级参数（EQ/增益/延时/分频/混音/AllPass），系统设置保持设备原值');
 
     // 8 通道整包写入：cmd=179,type=3,addr1=ch,addr2=0,len=296（复刻 k/b4.java 的整包序列化）
     // 注意 group 保持 0 = 写入当前生效配置（k/b4.java 用 group=方案号写到存储槽）
@@ -1525,8 +1551,22 @@ $('homeGroups').addEventListener('click',e=>{
   openPresetMenu(parseInt(cell.dataset.g,10));
 });
 $('presetActCancel').onclick=closePresetMenu;
+$('nameCancel').onclick=()=>$('nameModal').classList.remove('show');
+$('nameOk').onclick=()=>{
+  const g=presetActionGroup;
+  const nm=$('nameInput').value.trim();
+  $('nameModal').classList.remove('show');
+  savePreset(g,nm);
+};
 $('presetActCall').onclick=()=>{ const g=presetActionGroup; closePresetMenu(); recallPreset(g); };
-$('presetActSave').onclick=()=>{ const g=presetActionGroup; closePresetMenu(); savePreset(g); };
+$('presetActSave').onclick=()=>{
+  const g=presetActionGroup; closePresetMenu();
+  const cur=(S.p.groups&&S.p.groups[g])||('预置 '+g);
+  $('nameDesc').textContent='为预置 '+g+' 输入方案名称，保存后原厂 App 也能看到。';
+  $('nameInput').value=cur;
+  $('nameModal').classList.add('show');
+  setTimeout(()=>{ try{ $('nameInput').focus(); $('nameInput').select(); }catch(_){} },60);
+};
 $('presetActExport').onclick=()=>{ closePresetMenu(); exportDspSingle(); };
 $('btnConnect').onclick=()=>connect(false);
 // 右上角状态点击：已连接时断开连接；未连接时直接打开蓝牙选择弹窗
