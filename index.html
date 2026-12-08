@@ -447,6 +447,18 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <div>数据同步：<span id="infoSync" style="color:var(--txt)">–</span></div>
       </div>
     </div>
+    <div class="card">
+      <h2>设备修复 <span class="badge">0x97 · R</span></h2>
+      <p class="desc">
+        原厂 App 一点「辅助音源」就闪退？这是它内部拿该字段直接当按钮数组下标（只允许 0 或 1），
+        值越界就崩。调用原厂预置也不会重置它，所以会一直闪退。修复只把这一项重置为 0，
+        其余系统字节原样保留。
+      </p>
+      <div class="import-row">
+        <button class="btn ghost" id="btnFixMixer">修复「辅助音源」闪退</button>
+      </div>
+      <div class="import-info" id="fixInfo" hidden></div>
+    </div>
     <div class="card dbg">
       <h2>通信日志</h2>
       <div class="log" id="commLog">尚无日志</div>

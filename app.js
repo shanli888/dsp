@@ -86,6 +86,8 @@ const S = {
     // addr 0x96 / 0x97
     group96: [0,0,0,0,0,0,0,0],
     bypass: 0, soundField: 0, group97: [0,0], pw97: [0,0,0,0],
+    // 0x97 读回的完整 8 字节原始值（[0]=R 辅助音源  [1]=S  [2]=T  [3]=U  [4..7]=V 密码）
+    raw97: null,
     // EQ [通道][频段] = {freq, gain, q, a, b}
     eq: Array.from({length:8},()=>Array.from({length:31},()=>({freq:1000,gain:400,q:4,a:0,b:0}))),
     // 通道级参数 [通道][31..]
@@ -415,15 +417,20 @@ function parse96(P){
 }
 function parse97(P){
   if(P.length<4) return;
-  // 原厂 0x97 payload 共 8 字节：[0]=R(旁路) [1]=S(声场) [2]=T [3]=U [4..7]=V(密码 int32 小端)
+  // 原厂 0x97 payload 共 8 字节：[0]=R(辅助音源) [1]=S(声场) [2]=T [3]=U [4..7]=V(密码 int32 小端)
   // 之前误把 [4][5] 当成 group97[2][3]，导致密码区被错误回写、原厂 App 判定为"方案已加密"
   S.p.bypass=P[0]; S.p.soundField=P[1];
   S.p.group97=[P[2]||0, P[3]||0];
   S.p.pw97=[P[4]||0, P[5]||0, P[6]||0, P[7]||0];
+  // 保存完整原始 8 字节：修复"辅助音源闪退"时只改 [0]，其余字节必须原样回写
+  const raw=Array.from(P).slice(0,8);
+  while(raw.length<8) raw.push(0);
+  S.p.raw97=raw;
   // 若设备已加密（密码区非 0），在日志提示，便于排查
   const pw=S.p.pw97;
   if((pw[0]||pw[1]||pw[2]||pw[3]) && !(pw[0]===0x30&&pw[1]===0x30&&pw[2]===0x30&&pw[3]===0x30))
     logLine('sys','检测到设备方案加密标志（0x97 密码区非 0），导入方案时将清除');
+  if(P[0]>1) logLine('er',`【异常】0x97 R=${P[0]} 超出 0~1，原厂 App 点「辅助音源」会数组越界闪退，可用系统页「修复辅助音源」重置`);
   renderToggles();
 }
 // GBK 解码（浏览器 TextDecoder 支持 gbk）
@@ -1064,10 +1071,65 @@ async function write92(){
   toast('音源音量已写入');
 }
 async function write97(){
-  // 写满 8 字节：前 4 字节为 R/S/T/U 开关，后 4 字节为密码区。
-  // 这里保留设备原密码（S.p.pw97），只在"导入方案"时主动清零，避免日常切换开关误清用户密码。
+  // 写满 8 字节：[0]=R [1]=S [2]=T [3]=U [4..7]=V(密码)。
+  // R 只能是 0/1 —— 原厂 h4.java 用它直接索引长度 2 的按钮数组，越界即闪退，这里强制钳制。
   const pw=S.p.pw97||[0,0,0,0];
-  await send(CMD_WRITE,TYPE_SYS,0x97,0,[S.p.bypass,S.p.soundField,S.p.group97[0],S.p.group97[1],pw[0],pw[1],pw[2],pw[3]].map(u8));
+  const g=S.p.group97||[0,0];
+  const R=(S.p.bypass===0||S.p.bypass===1)?S.p.bypass:0;
+  const payload=[R,u8(S.p.soundField),u8(g[0]),u8(g[1]),u8(pw[0]),u8(pw[1]),u8(pw[2]),u8(pw[3])];
+  await send(CMD_WRITE,TYPE_SYS,0x97,0,payload);
+  S.p.bypass=R; S.p.raw97=payload.slice();
+}
+
+/** 修复原厂 App 点「辅助音源」闪退。
+ *  根因：原厂 k/h4.java 第 82 行 `f4480d[ST_DataOPT]` 用 0x97 的 R 字段直接索引长度 2 的按钮数组，
+ *        R>=2 或 <0 即数组越界崩溃；且调用原厂预置不会重置该字段，所以会一直闪退。
+ *  修复：读回完整 8 字节 → 只把 [0] 置 0（合法值，"高电平"）→ 其余字节原样回写 → 再读回校验。 */
+async function fixMixerSource(){
+  if(!S.connected){ toast('请先连接设备'); return; }
+  if(!showLoading('正在修复辅助音源','正在读取设备 0x97 参数…')) return;
+  const box=$('fixInfo');
+  try{
+    // 1) 读回当前 8 字节
+    setLoadingMsg('读取 0x97…');
+    try{ await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500); }catch(_){}
+    const raw=(Array.isArray(S.p.raw97)&&S.p.raw97.length>=4)
+      ? S.p.raw97.slice(0,8)
+      : [u8(S.p.bypass),u8(S.p.soundField),u8((S.p.group97||[0,0])[0]),u8((S.p.group97||[0,0])[1]),
+         ...(S.p.pw97||[0,0,0,0]).map(u8)];
+    while(raw.length<8) raw.push(0);
+    const before=raw[0]|0;
+    logLine('sys',`【修复】读回 0x97 = [${raw.map(hex).join(' ')}]  R=${before}`);
+
+    // 2) 仅改 R=0，其余原样回写（不动 S/T/U/密码）
+    raw[0]=0;
+    setLoadingMsg('写入 R=0…');
+    await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
+    S.p.bypass=0; S.p.raw97=raw.slice();
+    try{ renderToggles(); }catch(_){}
+
+    // 3) 读回校验
+    setLoadingMsg('校验写入结果…');
+    let now=-1;
+    try{
+      if(await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500)){
+        now=(Array.isArray(S.p.raw97)&&S.p.raw97.length)?(S.p.raw97[0]|0):-1;
+      }
+    }catch(_){}
+    const ok=(now===0);
+    if(box){
+      box.innerHTML=
+        `<div class="ii-row"><span>修复前 R</span><b>${before}${before>1?' ⚠ 越界':''}</b></div>`+
+        `<div class="ii-row"><span>修复后 R（回读）</span><b>${now<0?'无响应':now} ${ok?'✅':'⚠'}</b></div>`+
+        `<div class="ii-note">原厂 App 若仍闪退，请把它从后台彻底划掉再重新打开——它内存里缓存了旧值。</div>`;
+      box.hidden=false;
+    }
+    logLine(ok?'sys':'er',`【修复】${ok?'成功':'未确认'}：R ${before} → ${now}`);
+    toast(ok?'辅助音源已修复（R=0）':'已写入，回读未确认，请重连后再试',3800);
+  }catch(e){
+    logLine('er','【修复】失败: '+errText(e));
+    toast('修复失败: '+errText(e),3500);
+  }finally{ hideLoading(); }
 }
 async function writeEqBand(ch,band){
   const e=S.p.eq[ch][band];
@@ -1579,6 +1641,9 @@ $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
 $('btnDelayRefresh').onclick=readDelays;
 $('btnDelayReset').onclick=resetDelays;
+// 设备修复：重置 0x97 的 R 字段（原厂「辅助音源」闪退）
+const _btnFixMixer=$('btnFixMixer');
+if(_btnFixMixer) _btnFixMixer.onclick=fixMixerSource;
 // 本地导入调音方案
 let pendingImport=null;
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
