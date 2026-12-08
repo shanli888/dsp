@@ -448,14 +448,15 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       </div>
     </div>
     <div class="card">
-      <h2>设备修复 <span class="badge">0x97 · R</span></h2>
+      <h2>设备修复 <span class="badge">0x97 · R / T</span></h2>
       <p class="desc">
-        原厂 App 一点「辅助音源」就闪退？这是它内部拿该字段直接当按钮数组下标（只允许 0 或 1），
-        值越界就崩。调用原厂预置也不会重置它，所以会一直闪退。修复只把这一项重置为 0，
-        其余系统字节原样保留。
+        原厂 App 点「辅助音源」或「开机默认音源」闪退？它把这两个系统字段直接当按钮数组下标用：
+        辅助音源(R) 只允许 0~1，开机默认音源(T) 只允许 0~5，越界就崩。调用原厂预置不会重置它们。
+        修复会读回 0x97 全部 8 字节，只把越界的 R / T 归零，其余字节（含密码区）原样保留。
       </p>
       <div class="import-row">
-        <button class="btn ghost" id="btnFixMixer">修复「辅助音源」闪退</button>
+        <button class="btn ghost" id="btnFixMixer">修复系统索引字段（R / T）</button>
+        <button class="btn ghost" id="btnDiagSys">只读取诊断</button>
       </div>
       <div class="import-info" id="fixInfo" hidden></div>
     </div>

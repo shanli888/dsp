@@ -430,7 +430,8 @@ function parse97(P){
   const pw=S.p.pw97;
   if((pw[0]||pw[1]||pw[2]||pw[3]) && !(pw[0]===0x30&&pw[1]===0x30&&pw[2]===0x30&&pw[3]===0x30))
     logLine('sys','检测到设备方案加密标志（0x97 密码区非 0），导入方案时将清除');
-  if(P[0]>1) logLine('er',`【异常】0x97 R=${P[0]} 超出 0~1，原厂 App 点「辅助音源」会数组越界闪退，可用系统页「修复辅助音源」重置`);
+  if(P[0]>1) logLine('er',`【异常】0x97 R=${P[0]} 超出 0~1，原厂 App 点「辅助音源」会数组越界闪退，可用系统页「修复系统索引字段」重置`);
+  if(P[2]>5) logLine('er',`【异常】0x97 T=${P[2]} 超出 0~5，原厂 App 点「开机默认音源」会数组越界闪退，可用系统页「修复系统索引字段」重置`);
   renderToggles();
 }
 // GBK 解码（浏览器 TextDecoder 支持 gbk）
@@ -1085,47 +1086,133 @@ async function write97(){
  *  根因：原厂 k/h4.java 第 82 行 `f4480d[ST_DataOPT]` 用 0x97 的 R 字段直接索引长度 2 的按钮数组，
  *        R>=2 或 <0 即数组越界崩溃；且调用原厂预置不会重置该字段，所以会一直闪退。
  *  修复：读回完整 8 字节 → 只把 [0] 置 0（合法值，"高电平"）→ 其余字节原样回写 → 再读回校验。 */
-async function fixMixerSource(){
+/** 读回 0x97 真实 8 字节，最多重试 3 次；失败返回 null（避免用本地缓存冒充设备值） */
+async function read97Raw(){
+  for(let i=0;i<3;i++){
+    S.p.raw97=null;
+    try{ await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500); }catch(_){}
+    if(Array.isArray(S.p.raw97)&&S.p.raw97.length>=4){
+      const r=S.p.raw97.slice(0,8);
+      while(r.length<8) r.push(0);
+      return r;
+    }
+    await new Promise(res=>setTimeout(res,250));
+  }
+  return null;
+}
+
+/** 渲染 0x97 各字段诊断面板，返回 {R,Sf,T,U,pw,bad} */
+function renderSysDiag(box,title,raw,extra){
+  const R=raw[0]|0, Sf=raw[1]|0, T=raw[2]|0, U=raw[3]|0;
+  const pw=((raw[4]|0)|((raw[5]|0)<<8)|((raw[6]|0)<<16)|((raw[7]|0)<<24))>>>0;
+  const bad=[];
+  if(!(R===0||R===1)) bad.push(`R=${R}（应 0~1）`);
+  if(!(T>=0&&T<=5)) bad.push(`T=${T}（应 0~5）`);
+  if(box){
+    box.innerHTML=
+      `<div class="ii-h">${title}</div>`+
+      `<div class="ii-row"><span>原始 8 字节</span><b style="font-family:ui-monospace,Menlo,monospace">${raw.map(hex).join(' ')}</b></div>`+
+      `<div class="ii-row"><span>R 辅助音源</span><b>${R} ${(R===0||R===1)?'✓':'⚠ 越界'}</b></div>`+
+      `<div class="ii-row"><span>S 声场</span><b>${Sf}</b></div>`+
+      `<div class="ii-row"><span>T 开机音源</span><b>${T} ${(T>=0&&T<=5)?'✓':'⚠ 越界'}</b></div>`+
+      `<div class="ii-row"><span>U</span><b>${U}</b></div>`+
+      `<div class="ii-row"><span>V 密码</span><b>${pw===0?'0（未加密）':pw}</b></div>`+
+      (extra||'');
+    box.hidden=false;
+  }
+  return {R,Sf,T,U,pw,bad};
+}
+
+/** 只读诊断：不动任何数据，把 0x97 的 8 字节和越界情况显示出来 */
+async function diagSysFields(){
   if(!S.connected){ toast('请先连接设备'); return; }
-  if(!showLoading('正在修复辅助音源','正在读取设备 0x97 参数…')) return;
+  if(!showLoading('正在读取系统参数','读取 0x97…')) return;
   const box=$('fixInfo');
   try{
-    // 1) 读回当前 8 字节
-    setLoadingMsg('读取 0x97…');
-    try{ await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500); }catch(_){}
-    const raw=(Array.isArray(S.p.raw97)&&S.p.raw97.length>=4)
-      ? S.p.raw97.slice(0,8)
-      : [u8(S.p.bypass),u8(S.p.soundField),u8((S.p.group97||[0,0])[0]),u8((S.p.group97||[0,0])[1]),
-         ...(S.p.pw97||[0,0,0,0]).map(u8)];
-    while(raw.length<8) raw.push(0);
-    const before=raw[0]|0;
-    logLine('sys',`【修复】读回 0x97 = [${raw.map(hex).join(' ')}]  R=${before}`);
-
-    // 2) 仅改 R=0，其余原样回写（不动 S/T/U/密码）
-    raw[0]=0;
-    setLoadingMsg('写入 R=0…');
-    await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
-    S.p.bypass=0; S.p.raw97=raw.slice();
-    try{ renderToggles(); }catch(_){}
-
-    // 3) 读回校验
-    setLoadingMsg('校验写入结果…');
-    let now=-1;
-    try{
-      if(await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500)){
-        now=(Array.isArray(S.p.raw97)&&S.p.raw97.length)?(S.p.raw97[0]|0):-1;
-      }
-    }catch(_){}
-    const ok=(now===0);
-    if(box){
-      box.innerHTML=
-        `<div class="ii-row"><span>修复前 R</span><b>${before}${before>1?' ⚠ 越界':''}</b></div>`+
-        `<div class="ii-row"><span>修复后 R（回读）</span><b>${now<0?'无响应':now} ${ok?'✅':'⚠'}</b></div>`+
-        `<div class="ii-note">原厂 App 若仍闪退，请把它从后台彻底划掉再重新打开——它内存里缓存了旧值。</div>`;
-      box.hidden=false;
+    const raw=await read97Raw();
+    if(!raw){
+      logLine('er','【诊断】读取 0x97 无响应');
+      toast('设备未返回 0x97，请重连后再试',3500);
+      return;
     }
-    logLine(ok?'sys':'er',`【修复】${ok?'成功':'未确认'}：R ${before} → ${now}`);
-    toast(ok?'辅助音源已修复（R=0）':'已写入，回读未确认，请重连后再试',3800);
+    const d=renderSysDiag(box,'系统索引字段诊断（0x97 读回）',raw,
+      d.bad.length
+        ? `<div class="ii-note">⚠ 检测到越界：${d.bad.join('、')}。点「修复系统索引字段」可把它们归零。</div>`
+        : `<div class="ii-note">R 与 T 都在合法范围内，未发现越界。若原厂 App 仍闪退，说明还有别的字段越界——请把上面这 8 个字节发给我，我继续查。</div>`);
+    logLine('sys',`【诊断】0x97 = [${raw.map(hex).join(' ')}] R=${d.R} T=${d.T} U=${d.U}`);
+    toast(d.bad.length?'发现越界字段，可点修复':'未发现越界',3000);
+  }catch(e){
+    logLine('er','【诊断】失败: '+errText(e));
+    toast('诊断失败: '+errText(e),3500);
+  }finally{ hideLoading(); }
+}
+
+async function fixMixerSource(){
+  if(!S.connected){ toast('请先连接设备'); return; }
+  if(!showLoading('正在修复系统索引字段','正在读取设备 0x97 参数…')) return;
+  const box=$('fixInfo');
+  try{
+    // 1) 读回真实 8 字节；读不到就中止——绝不用本地缓存冒充设备值（否则会误判"已合法"而假成功）
+    setLoadingMsg('读取 0x97…');
+    const raw=await read97Raw();
+    if(!raw){
+      logLine('er','【修复】读取 0x97 无响应，已中止（避免用本地缓存覆盖设备真实值）');
+      if(box){
+        box.innerHTML=`<div class="ii-h">修复中止 · 设备未响应</div>`+
+          `<div class="ii-note">设备没有返回 0x97 参数，本次未写入任何数据。请确认设备已开机并保持连接后重试；若连续失败，请断开重连再试。</div>`;
+        box.hidden=false;
+      }
+      toast('读取 0x97 无响应，已中止（未写入）',3800);
+      return;
+    }
+    const before=raw.slice();
+    const d=renderSysDiag(box,'修复前 · 设备读回',before);
+    logLine('sys',`【修复】读回 0x97 = [${before.map(hex).join(' ')}] R=${d.R} T=${d.T} U=${d.U}`);
+
+    // 2) 钳制：R∈0..1（h4 用 Button[2]）、T∈0..5（x3 用 Button[6]），其余字节原样保留
+    const R=(d.R===0||d.R===1)?d.R:0;
+    const T=(d.T>=0&&d.T<=5)?d.T:0;
+    if(R===d.R && T===d.T){
+      renderSysDiag(box,'诊断结果 · 设备读回',before,
+        `<div class="ii-note">R 与 T 都在合法范围内，没有可修的越界值，本次未写入任何数据。若原厂 App 仍闪退，请把上面这 8 个字节发给我，需要继续排查别的字段。</div>`);
+      logLine('sys','【修复】R/T 均合法，未做修改');
+      toast('R 与 T 均正常，未发现越界',3500);
+      return;
+    }
+
+    raw[0]=R; raw[2]=T;
+    setLoadingMsg('写入修复值…');
+    await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
+    S.p.bypass=R;
+    S.p.group97=[T,u8((S.p.group97||[0,0])[1])];
+    S.p.raw97=raw.slice();
+    try{ renderToggles(); }catch(_){}
+    await new Promise(res=>setTimeout(res,300));
+
+    // 3) 回读校验；不符则重写一次
+    setLoadingMsg('校验写入结果…');
+    let now=null;
+    for(let attempt=0;attempt<2;attempt++){
+      now=await read97Raw();
+      if(now && (now[0]|0)===R && (now[2]|0)===T) break;
+      if(attempt===0){
+        logLine('er',`【修复】回读不符，重写一次… 当前=${now?now.map(hex).join(' '):'无响应'}`);
+        await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
+        await new Promise(res=>setTimeout(res,400));
+      }
+    }
+    const ok=!!now && (now[0]|0)===R && (now[2]|0)===T;
+    if(now){
+      renderSysDiag(box,'修复后 · 回读',now,
+        `<div class="ii-note">${ok
+          ? '写入已生效。请把原厂 App 从后台彻底划掉再重新打开——它内存里缓存着旧值，不重启可能还会闪一次。'
+          : '⚠ 回读值与写入值不一致，设备可能拒绝了这次写入。请重连后再试；若持续失败，请把上面的字节发给我。'}</div>`);
+    } else {
+      renderSysDiag(box,'修复后 · 无响应',before,
+        `<div class="ii-note">⚠ 写入后设备没有返回 0x97，无法确认是否生效。请重连后再试。</div>`);
+    }
+    logLine(ok?'sys':'er',`【修复】${ok?'成功':'未确认'}：R ${d.R}→${now?now[0]:'?'} T ${d.T}→${now?now[2]:'?'}`);
+    toast(ok?'系统索引字段已修复（R/T）':'已写入，回读未确认，请重连后再试',3800);
   }catch(e){
     logLine('er','【修复】失败: '+errText(e));
     toast('修复失败: '+errText(e),3500);
@@ -1644,6 +1731,8 @@ $('btnDelayReset').onclick=resetDelays;
 // 设备修复：重置 0x97 的 R 字段（原厂「辅助音源」闪退）
 const _btnFixMixer=$('btnFixMixer');
 if(_btnFixMixer) _btnFixMixer.onclick=fixMixerSource;
+const _btnDiagSys=$('btnDiagSys');
+if(_btnDiagSys) _btnDiagSys.onclick=diagSysFields;
 // 本地导入调音方案
 let pendingImport=null;
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
