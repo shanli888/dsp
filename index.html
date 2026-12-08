@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>DSP-F68 调音台</title>
+<title>DSP-F68 音效台</title>
 <style>
 :root{
   --bg:#0b0d12; --panel:#151922; --panel2:#1c212d; --line:#262d3b;
@@ -322,7 +322,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 <header>
   <div class="logo">F68</div>
   <div class="ttl">
-    <h1>DSP-F68 调音台</h1>
+    <h1>DSP-F68 音效台</h1>
     <div class="sub">Web Bluetooth · 车载DSP</div>
   </div>
   <div class="st" id="statusChip" title="点击连接蓝牙设备"><span class="dot" id="statusDot"></span><span id="statusTxt">未连接</span></div>
@@ -330,7 +330,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 
 <div class="tabs" id="tabs">
   <div class="tab active" data-page="home">首页</div>
-  <div class="tab" data-page="tune">调音</div>
+  <div class="tab" data-page="tune">音效</div>
   <div class="tab" data-page="delay">延时</div>
   <div class="tab" data-page="system">系统</div>
 </div>
@@ -359,14 +359,14 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
     </div>
   </section>
 
-  <!-- 调音 -->
+  <!-- 音效 -->
   <section class="page" id="page-tune">
     <div class="card">
-      <h2>预设配置 <span class="badge">点击操作</span></h2>
+      <h2>预设音效 <span class="badge">点击操作</span></h2>
       <p class="desc">点击方案格子后选择：调用该方案 / 保存当前方案到该槽 / 导出当前方案</p>
       <div class="groups" id="homeGroups"></div>
       <div class="import-row">
-        <button class="btn ghost" id="btnImport">从本地导入调音方案</button>
+        <button class="btn ghost" id="btnImport">从本地导入音效方案</button>
         <button class="btn ghost" id="btnExport">导出当前方案</button>
         <input type="file" id="importFile" accept="*/*" hidden>
       </div>
@@ -447,19 +447,6 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
         <div>数据同步：<span id="infoSync" style="color:var(--txt)">–</span></div>
       </div>
     </div>
-    <div class="card">
-      <h2>设备修复 <span class="badge">0x97 · R / T</span></h2>
-      <p class="desc">
-        原厂 App 点「辅助音源」或「开机默认音源」闪退？它把这两个系统字段直接当按钮数组下标用：
-        辅助音源(R) 只允许 0~1，开机默认音源(T) 只允许 0~5，越界就崩。调用原厂预置不会重置它们。
-        修复会读回 0x97 全部 8 字节，只把越界的 R / T 归零，其余字节（含密码区）原样保留。
-      </p>
-      <div class="import-row">
-        <button class="btn ghost" id="btnFixMixer">修复系统索引字段（R / T）</button>
-        <button class="btn ghost" id="btnDiagSys">只读取诊断</button>
-      </div>
-      <div class="import-info" id="fixInfo" hidden></div>
-    </div>
     <div class="card dbg">
       <h2>通信日志</h2>
       <div class="log" id="commLog">尚无日志</div>
@@ -514,7 +501,7 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 </div>
 <div class="modal" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importTitle">
   <div class="modal-box">
-    <h3 id="importTitle">调音方案预览</h3>
+    <h3 id="importTitle">音效方案预览</h3>
     <div class="import-info" id="importInfo"></div>
     <div class="import-actions">
       <button class="btn ghost" id="importCancel">取消</button>

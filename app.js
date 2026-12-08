@@ -1,5 +1,5 @@
 /* ============================================================
-   DSP-F68 Web Bluetooth 调音台
+   DSP-F68 Web Bluetooth 音效台
    协议从 DSP-F68-Android-V1.0.0 APK 逆向得到
    ============================================================ */
 
@@ -102,7 +102,7 @@ const S = {
     mixLoaded: false,   // 是否已从设备读到真实混音值（区分"读到的0"和"未读到的0"）
     // 设备自身信息
     devModel:'', devVer:'', groupCur:0,
-    groups: ['','','','','','',''],   // 索引1..6 为设备存储的调音方案名
+    groups: ['','','','','','',''],   // 索引1..6 为设备存储的音效方案名
   },
   curGroup: 0,  // 当前正在读取的组号(响应配对兜底)
   rxWaiters: [], // 等待设备上报的 resolve 队列
@@ -422,16 +422,16 @@ function parse97(P){
   S.p.bypass=P[0]; S.p.soundField=P[1];
   S.p.group97=[P[2]||0, P[3]||0];
   S.p.pw97=[P[4]||0, P[5]||0, P[6]||0, P[7]||0];
-  // 保存完整原始 8 字节：修复"辅助音源闪退"时只改 [0]，其余字节必须原样回写
+  // 保存完整原始 8 字节，供日常开关写入（write97）时原样保留密码区等字段
   const raw=Array.from(P).slice(0,8);
   while(raw.length<8) raw.push(0);
   S.p.raw97=raw;
-  // 若设备已加密（密码区非 0），在日志提示，便于排查
+  // 若设备已加密（密码区非 0），在日志提示；本工具导入不写 0x97，不会改动该字段
   const pw=S.p.pw97;
   if((pw[0]||pw[1]||pw[2]||pw[3]) && !(pw[0]===0x30&&pw[1]===0x30&&pw[2]===0x30&&pw[3]===0x30))
-    logLine('sys','检测到设备方案加密标志（0x97 密码区非 0），导入方案时将清除');
-  if(P[0]>1) logLine('er',`【异常】0x97 R=${P[0]} 超出 0~1，原厂 App 点「辅助音源」会数组越界闪退，可用系统页「修复系统索引字段」重置`);
-  if(P[2]>5) logLine('er',`【异常】0x97 T=${P[2]} 超出 0~5，原厂 App 点「开机默认音源」会数组越界闪退，可用系统页「修复系统索引字段」重置`);
+    logLine('sys','检测到设备方案加密标志（0x97 密码区非 0），本工具不会改动该字段');
+  if(P[0]>1) logLine('er',`【异常】0x97 R=${P[0]} 超出 0~1，原厂 App 点「辅助音源」可能数组越界闪退`);
+  if(P[2]>5) logLine('er',`【异常】0x97 T=${P[2]} 超出 0~5，原厂 App 点「开机默认音源」可能数组越界闪退`);
   renderToggles();
 }
 // GBK 解码（浏览器 TextDecoder 支持 gbk）
@@ -486,7 +486,7 @@ function parse88(P){
   const s=gbkDecode(P).replace(/\0/g,'').trim();
   if(s){ S.p.devModel=s; $('infoModel').textContent=s; logLine('sys','设备型号: '+s); }
 }
-// 调音方案名称 (addr 0x86, i=组号): 原 App 用 16 字节 int 数组存 GBK 名称，
+// 音效方案名称 (addr 0x86, i=组号): 原 App 用 16 字节 int 数组存 GBK 名称，
 // 解析时会跳过 0 字节再拼成字符串（见 APK k/b4.java），这里保持一致。
 function parse86(grp,P){
   const g = (grp>=1&&grp<=6) ? grp : S.curGroup;
@@ -611,7 +611,7 @@ async function syncAll(){
     for(let ch=0;ch<8;ch++){
       await step('EQ/混音 CH'+(ch+1), ()=>sendWait(CMD_READ,TYPE_EQ,ch,0,[0,0,0,0,0,0,0,0]));
     }
-    // 设备内存储的 6 个调音方案名称：组号在 bArr[6](group)，addr2=0（见原 App EmployService case2）
+    // 设备内存储的 6 个音效方案名称：组号在 bArr[6](group)，addr2=0（见原 App EmployService case2）
     for(let g=1;g<=6;g++){
       await step('方案'+g+'名称', async()=>{
         S.curGroup=g;
@@ -777,8 +777,8 @@ async function savePreset(g, customName){
   }
 }
 
-// ---------- 从本地导入 .dspSingle 调音方案 ----------
-// 文件格式（PC 调音工具导出，JSON）：
+// ---------- 从本地导入 .dspSingle 音效方案 ----------
+// 文件格式（PC 音效工具导出，JSON）：
 //   info {DeviceName,McuVersion,FileType}
 //   system {inputSource,mainVol,HighVOL,AUXVOL,BTVOL,CoaxialVOL,PlayerVOL,USBVOL,...}
 //   outPuts.outPut[8] 每通道 {EQ[31]{freq,level,bw,shfDb,type}, mute,polar,gain,delay,polarS,
@@ -843,7 +843,7 @@ function importSummary(cfg){
     return `<div class="ii-row"><span>${OUT_NAMES[i]} CH${i+1}</span>`+
       `<b>增益 ${(num(c.gain)/10).toFixed(1)}dB · 延时 ${(num(c.delay)/48).toFixed(2)}ms · EQ${act}段</b></div>`;
   }).join('');
-  return `<div class="ii-h">${info.DeviceName||'DSP-F68'} · 调音方案</div>`+
+  return `<div class="ii-h">${info.DeviceName||'DSP-F68'} · 音效方案</div>`+
     `<div class="ii-row"><span>文件类型</span><b>${info.FileType||'single'}</b></div>`+
     `<div class="ii-row"><span>文件音源</span><b>${src} <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
     `<div class="ii-row"><span>文件主音量</span><b>${(num(sys.mainVol)/2).toFixed(1)} dB <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
@@ -853,13 +853,13 @@ function importSummary(cfg){
     `设备的音源选择、主音量、音源音量、系统开关与方案密码保持原样不动。</div>`;
 }
 
-/** 把导入的方案写入设备：只写通道级调音数据（EQ/增益/延时/静音相位/分频/混音/AllPass），
+/** 把导入的方案写入设备：只写通道级音效数据（EQ/增益/延时/静音相位/分频/混音/AllPass），
  *  系统级参数（音源、主音量、音源音量、开关、密码区）一律保持设备原值不写入。
  *  这样原厂 App 的系统字段不会被改动，避免其把越界值当数组下标导致闪退。 */
 async function applyDspSingle(cfg){
   if(!S.connected){ toast('请先连接设备'); return; }
   const {chans}=cfg;
-  if(!showLoading('正在应用调音方案','正在准备参数，请稍候…')) return;
+  if(!showLoading('正在应用音效方案','正在准备参数，请稍候…')) return;
   let done=0; const TOTAL=8; // 只写 8 通道整包，不碰任何系统参数
   try{
     logLine('sys','【导入】仅写入通道级参数（EQ/增益/延时/分频/混音/AllPass），系统设置保持设备原值');
@@ -916,7 +916,7 @@ async function applyDspSingle(cfg){
       S.p.mixLoaded=true; S.p.chBlockLoaded=true;
     }
     try{ renderAll(); }catch(e){ logLine('er','渲染异常: '+errText(e)); }
-    toast('调音方案已应用到设备');
+    toast('音效方案已应用到设备');
   }catch(e){
     logLine('er','【导入】应用失败: '+errText(e));
     toast('应用失败: '+errText(e),3500);
@@ -1005,7 +1005,7 @@ function exportDspSingle(){
   try{ parseDspSingle(text); }
   catch(e){ toast('导出数据校验失败: '+errText(e),3500); return; }
   const d=new Date(), p=n=>String(n).padStart(2,'0');
-  const fname='DSP-F68_调音方案_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.dspSingle';
+  const fname='DSP-F68_音效方案_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+'.dspSingle';
 
   // 第一优先：Web Share API（iOS Safari / 微信内置浏览器的可靠路径）。
   // 弹出系统分享菜单 → 选"存储到文件"即可保存；传统 a.download 在 iOS WKWebView 会静默失败。
@@ -1014,7 +1014,7 @@ function exportDspSingle(){
     try{
       const file=new File([blob],fname,{type:'application/json'});
       if(!navigator.canShare({files:[file]})) return false;
-      await navigator.share({files:[file], title:'DSP-F68 调音方案', text:'调音方案文件'});
+      await navigator.share({files:[file], title:'DSP-F68 音效方案', text:'音效方案文件'});
       return true; // 用户完成分享（含取消也视为已处理，避免重复弹下载）
     }catch(e){
       // AbortError = 用户主动取消分享，不再降级
@@ -1082,142 +1082,6 @@ async function write97(){
   S.p.bypass=R; S.p.raw97=payload.slice();
 }
 
-/** 修复原厂 App 点「辅助音源」闪退。
- *  根因：原厂 k/h4.java 第 82 行 `f4480d[ST_DataOPT]` 用 0x97 的 R 字段直接索引长度 2 的按钮数组，
- *        R>=2 或 <0 即数组越界崩溃；且调用原厂预置不会重置该字段，所以会一直闪退。
- *  修复：读回完整 8 字节 → 只把 [0] 置 0（合法值，"高电平"）→ 其余字节原样回写 → 再读回校验。 */
-/** 读回 0x97 真实 8 字节，最多重试 3 次；失败返回 null（避免用本地缓存冒充设备值） */
-async function read97Raw(){
-  for(let i=0;i<3;i++){
-    S.p.raw97=null;
-    try{ await sendWait(CMD_READ,TYPE_SYS,0x97,0,[],1500); }catch(_){}
-    if(Array.isArray(S.p.raw97)&&S.p.raw97.length>=4){
-      const r=S.p.raw97.slice(0,8);
-      while(r.length<8) r.push(0);
-      return r;
-    }
-    await new Promise(res=>setTimeout(res,250));
-  }
-  return null;
-}
-
-/** 渲染 0x97 各字段诊断面板，返回 {R,Sf,T,U,pw,bad} */
-function renderSysDiag(box,title,raw,extra){
-  const R=raw[0]|0, Sf=raw[1]|0, T=raw[2]|0, U=raw[3]|0;
-  const pw=((raw[4]|0)|((raw[5]|0)<<8)|((raw[6]|0)<<16)|((raw[7]|0)<<24))>>>0;
-  const bad=[];
-  if(!(R===0||R===1)) bad.push(`R=${R}（应 0~1）`);
-  if(!(T>=0&&T<=5)) bad.push(`T=${T}（应 0~5）`);
-  if(box){
-    box.innerHTML=
-      `<div class="ii-h">${title}</div>`+
-      `<div class="ii-row"><span>原始 8 字节</span><b style="font-family:ui-monospace,Menlo,monospace">${raw.map(hex).join(' ')}</b></div>`+
-      `<div class="ii-row"><span>R 辅助音源</span><b>${R} ${(R===0||R===1)?'✓':'⚠ 越界'}</b></div>`+
-      `<div class="ii-row"><span>S 声场</span><b>${Sf}</b></div>`+
-      `<div class="ii-row"><span>T 开机音源</span><b>${T} ${(T>=0&&T<=5)?'✓':'⚠ 越界'}</b></div>`+
-      `<div class="ii-row"><span>U</span><b>${U}</b></div>`+
-      `<div class="ii-row"><span>V 密码</span><b>${pw===0?'0（未加密）':pw}</b></div>`+
-      (extra||'');
-    box.hidden=false;
-  }
-  return {R,Sf,T,U,pw,bad};
-}
-
-/** 只读诊断：不动任何数据，把 0x97 的 8 字节和越界情况显示出来 */
-async function diagSysFields(){
-  if(!S.connected){ toast('请先连接设备'); return; }
-  if(!showLoading('正在读取系统参数','读取 0x97…')) return;
-  const box=$('fixInfo');
-  try{
-    const raw=await read97Raw();
-    if(!raw){
-      logLine('er','【诊断】读取 0x97 无响应');
-      toast('设备未返回 0x97，请重连后再试',3500);
-      return;
-    }
-    const d=renderSysDiag(box,'系统索引字段诊断（0x97 读回）',raw,
-      d.bad.length
-        ? `<div class="ii-note">⚠ 检测到越界：${d.bad.join('、')}。点「修复系统索引字段」可把它们归零。</div>`
-        : `<div class="ii-note">R 与 T 都在合法范围内，未发现越界。若原厂 App 仍闪退，说明还有别的字段越界——请把上面这 8 个字节发给我，我继续查。</div>`);
-    logLine('sys',`【诊断】0x97 = [${raw.map(hex).join(' ')}] R=${d.R} T=${d.T} U=${d.U}`);
-    toast(d.bad.length?'发现越界字段，可点修复':'未发现越界',3000);
-  }catch(e){
-    logLine('er','【诊断】失败: '+errText(e));
-    toast('诊断失败: '+errText(e),3500);
-  }finally{ hideLoading(); }
-}
-
-async function fixMixerSource(){
-  if(!S.connected){ toast('请先连接设备'); return; }
-  if(!showLoading('正在修复系统索引字段','正在读取设备 0x97 参数…')) return;
-  const box=$('fixInfo');
-  try{
-    // 1) 读回真实 8 字节；读不到就中止——绝不用本地缓存冒充设备值（否则会误判"已合法"而假成功）
-    setLoadingMsg('读取 0x97…');
-    const raw=await read97Raw();
-    if(!raw){
-      logLine('er','【修复】读取 0x97 无响应，已中止（避免用本地缓存覆盖设备真实值）');
-      if(box){
-        box.innerHTML=`<div class="ii-h">修复中止 · 设备未响应</div>`+
-          `<div class="ii-note">设备没有返回 0x97 参数，本次未写入任何数据。请确认设备已开机并保持连接后重试；若连续失败，请断开重连再试。</div>`;
-        box.hidden=false;
-      }
-      toast('读取 0x97 无响应，已中止（未写入）',3800);
-      return;
-    }
-    const before=raw.slice();
-    const d=renderSysDiag(box,'修复前 · 设备读回',before);
-    logLine('sys',`【修复】读回 0x97 = [${before.map(hex).join(' ')}] R=${d.R} T=${d.T} U=${d.U}`);
-
-    // 2) 钳制：R∈0..1（h4 用 Button[2]）、T∈0..5（x3 用 Button[6]），其余字节原样保留
-    const R=(d.R===0||d.R===1)?d.R:0;
-    const T=(d.T>=0&&d.T<=5)?d.T:0;
-    if(R===d.R && T===d.T){
-      renderSysDiag(box,'诊断结果 · 设备读回',before,
-        `<div class="ii-note">R 与 T 都在合法范围内，没有可修的越界值，本次未写入任何数据。若原厂 App 仍闪退，请把上面这 8 个字节发给我，需要继续排查别的字段。</div>`);
-      logLine('sys','【修复】R/T 均合法，未做修改');
-      toast('R 与 T 均正常，未发现越界',3500);
-      return;
-    }
-
-    raw[0]=R; raw[2]=T;
-    setLoadingMsg('写入修复值…');
-    await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
-    S.p.bypass=R;
-    S.p.group97=[T,u8((S.p.group97||[0,0])[1])];
-    S.p.raw97=raw.slice();
-    try{ renderToggles(); }catch(_){}
-    await new Promise(res=>setTimeout(res,300));
-
-    // 3) 回读校验；不符则重写一次
-    setLoadingMsg('校验写入结果…');
-    let now=null;
-    for(let attempt=0;attempt<2;attempt++){
-      now=await read97Raw();
-      if(now && (now[0]|0)===R && (now[2]|0)===T) break;
-      if(attempt===0){
-        logLine('er',`【修复】回读不符，重写一次… 当前=${now?now.map(hex).join(' '):'无响应'}`);
-        await send(CMD_WRITE,TYPE_SYS,0x97,0,raw);
-        await new Promise(res=>setTimeout(res,400));
-      }
-    }
-    const ok=!!now && (now[0]|0)===R && (now[2]|0)===T;
-    if(now){
-      renderSysDiag(box,'修复后 · 回读',now,
-        `<div class="ii-note">${ok
-          ? '写入已生效。请把原厂 App 从后台彻底划掉再重新打开——它内存里缓存着旧值，不重启可能还会闪一次。'
-          : '⚠ 回读值与写入值不一致，设备可能拒绝了这次写入。请重连后再试；若持续失败，请把上面的字节发给我。'}</div>`);
-    } else {
-      renderSysDiag(box,'修复后 · 无响应',before,
-        `<div class="ii-note">⚠ 写入后设备没有返回 0x97，无法确认是否生效。请重连后再试。</div>`);
-    }
-    logLine(ok?'sys':'er',`【修复】${ok?'成功':'未确认'}：R ${d.R}→${now?now[0]:'?'} T ${d.T}→${now?now[2]:'?'}`);
-    toast(ok?'系统索引字段已修复（R/T）':'已写入，回读未确认，请重连后再试',3800);
-  }catch(e){
-    logLine('er','【修复】失败: '+errText(e));
-    toast('修复失败: '+errText(e),3500);
-  }finally{ hideLoading(); }
-}
 async function writeEqBand(ch,band){
   const e=S.p.eq[ch][band];
   const P=[e.freq&0xff,(e.freq>>8)&0xff, e.gain&0xff,(e.gain>>8)&0xff,
@@ -1315,7 +1179,7 @@ function renderHome(){
   // 输出音量摘要
   const ov=$('homeOutVol');
   if(ov) ov.textContent=S.p.outVol.slice(0,8).map(v=>v).join(' / ');
-  // 调音方案列表
+  // 音效方案列表
   const box=$('homeGroups');
   if(box){
     if(!box.childElementCount){
@@ -1728,12 +1592,7 @@ $('btnDisconnect').onclick=disconnect;
 $('btnRefresh').onclick=syncAll;
 $('btnDelayRefresh').onclick=readDelays;
 $('btnDelayReset').onclick=resetDelays;
-// 设备修复：重置 0x97 的 R 字段（原厂「辅助音源」闪退）
-const _btnFixMixer=$('btnFixMixer');
-if(_btnFixMixer) _btnFixMixer.onclick=fixMixerSource;
-const _btnDiagSys=$('btnDiagSys');
-if(_btnDiagSys) _btnDiagSys.onclick=diagSysFields;
-// 本地导入调音方案
+// 本地导入音效方案
 let pendingImport=null;
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
 $('btnExport').onclick=()=>exportDspSingle();
@@ -1849,4 +1708,4 @@ $('tabs').addEventListener('click',e=>{
 
 // 初始渲染
 renderAll();
-logLine('sys','DSP-F68 Web 调音台就绪');
+logLine('sys','DSP-F68 Web 音效台就绪');

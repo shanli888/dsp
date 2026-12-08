@@ -70,8 +70,8 @@ A2 A2 A3 | cmd | h | i | type | addr1 | addr2 | j | k | len_lo | len_hi | payloa
 ## 写入参数
 修改后沿用 type/addr 结构，cmd=179，把对应字段打包进 payload 发送。
 
-## 本地导入调音方案（.dspSingle）
-PC 调音工具导出的 `.dspSingle` 是 JSON，字段与原 APK 内部模型 `b.a.f668b[ch]` / `b.a.f669c`
+## 本地导入音效方案（.dspSingle）
+PC 音效工具导出的 `.dspSingle` 是 JSON，字段与原 APK 内部模型 `b.a.f668b[ch]` / `b.a.f669c`
 一一对应，可按 `k/b4.java` 的整包布局写回设备。
 
 ### 文件结构
@@ -130,33 +130,3 @@ outPuts.outPut[8]: 每通道 {
 
 > 早期版本会写 `0x90/0x92/0x97`，已移除。密码区（`0x97` payload[4..7]）现在也不再被改动，
 > 因此不会再意外清除或改写用户在设备上设置的方案密码。
-
-## 设备修复：原厂 App 点「辅助音源」闪退
-
-### 根因（已逆向确认）
-`values-zh/strings.xml` 中 `mixer_source` = 「辅助音源」，对应弹窗 `k/h4.java`：
-
-```java
-// h4.java:32    按钮数组只有 2 个元素
-public Button[] f4480d = new Button[2];
-// h4.java:46-47  [0]=高电平(id_hi_level)  [1]=关闭(id_close)
-// h4.java:42    索引来自 f669c.R
-this.f4478b = getArguments().getInt("ST_DataOPT");
-// h4.java:82    ← 崩溃点：R>=2 或 R<0 时数组越界
-this.f4480d[this.f4478b].setBackgroundResource(R.drawable.btn_press);
-```
-
-`f669c.R` 即 `0x97` payload[0]（帧内 `bArr[14]`），**合法值只有 0 / 1**。
-
-调用原厂预置只写通道数据（`type=3`）与少量系统字段，**不会重置 R**，所以一旦越界会永久闪退。
-
-### 修复命令
-1. 读回 `0x97`（8 字节），保存完整原始值。
-2. 只把 payload[0]（R）置 `0`，`[1..7]`（S/T/U/密码）原样保留。
-3. 写回 `cmd=179 type=4 addr=0x97 len=8`。
-4. 再读回校验 payload[0] == 0。
-
-### 防复发
-- `parse97` 若读到 R>1，直接在通信日志告警。
-- `write97` 对 R 强制钳制到 0/1，避免日常切换开关把越界值写回。
-- 导入流程已完全不写 `0x97`，不会再污染该字段。
