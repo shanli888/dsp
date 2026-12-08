@@ -1603,10 +1603,9 @@ $('btnDelayRefresh').onclick=readDelays;
 $('btnDelayReset').onclick=resetDelays;
 // 本地导入音效方案
 let pendingImport=null;
-// 主入口：限定文档类型，iOS 上直接进入文件选择器（不会弹"拍照/照片图库/选择文件"三选一）
+// 导入入口：iOS 不识别自定义后缀 .dspSingle，accept 限定会让文件灰显，
+// 因此统一用 */* 全类型，保证任何设备上都能选到方案文件
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
-// 兼容入口：*/* 全类型，供自定义后缀被灰显时兜底
-$('btnImportAny').onclick=()=>{ const f=$('importFileAny'); if(f) f.click(); };
 $('btnExport').onclick=()=>exportDspSingle();
 async function onImportFileChange(e){
   const file=e.target.files && e.target.files[0];
@@ -1623,7 +1622,6 @@ async function onImportFileChange(e){
   }
 }
 $('importFile').addEventListener('change',onImportFileChange);
-$('importFileAny').addEventListener('change',onImportFileChange);
 $('importCancel').onclick=()=>$('importModal').classList.remove('show');
 $('importApply').onclick=()=>{
   if(!pendingImport) return;
