@@ -113,7 +113,26 @@ const S = {
 };
 
 // ---------- 工具 ----------
-const $ = id => document.getElementById(id);
+// 元素缺失兜底：Bluefy 等浏览器缓存旧版 HTML/JS 造成版本不匹配时，
+// getElementById 可能返回 null；直接 .onclick/.addEventListener 会抛错中断整个脚本，
+// 表现为「页面能开但按钮全失效」。缺失时返回只含 no-op 的哑元素，保证初始化走完。
+const _noop = ()=>{};
+let _dummySingleton=null;
+function _dummyEl(){
+  if(_dummySingleton) return _dummySingleton;
+  _dummySingleton={
+    textContent:'', innerHTML:'', value:'', checked:false, disabled:false, hidden:false,
+    className:'', dataset:{}, style:{}, files:null,
+    classList:{add:_noop,remove:_noop,toggle:_noop,contains:()=>false},
+    addEventListener:_noop, removeEventListener:_noop,
+    focus:_noop, select:_noop, click:_noop, scrollIntoView:_noop, blur:_noop,
+    querySelector:()=>null, querySelectorAll:()=>[],
+    closest:()=>null, setAttribute:_noop, removeAttribute:_noop,
+    getAttribute:()=>null, appendChild:_noop, removeChild:_noop, insertAdjacentHTML:_noop,
+  };
+  return _dummySingleton;
+}
+const $ = id => document.getElementById(id) || _dummyEl();
 const hex = n => (n & 0xff).toString(16).toUpperCase().padStart(2,'0');
 const u8 = n => (n < 0 ? n + 256 : n) & 0xff;
 const le16 = bytes => (bytes[1]<<8) | bytes[0];
