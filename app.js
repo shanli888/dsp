@@ -833,24 +833,33 @@ function buildChannelPayload(c){
   return P;
 }
 
-/** 生成导入前预览摘要 HTML */
+/** 混音输入名（IN1Vol..IN19Vol → 索引 0..18，映射见 PROTOCOL.md 混音源索引） */
+const MIX_SRC_NAMES=['高电平1','高电平2','高电平3','高电平4','低电平左','低电平右',
+  '蓝牙左','蓝牙右','数字左','数字右','播放器/OTG左','播放器/OTG右'];
+
+/** 生成导入前预览摘要 HTML：直接展示将被写入的 8 路输出通道与混音 */
 function importSummary(cfg){
-  const {info,sys,chans}=cfg;
-  const src=SELECT_SOURCES[num(sys.inputSource)]||('音源'+num(sys.inputSource));
-  const vols=['HighVOL','AUXVOL','BTVOL','CoaxialVOL','PlayerVOL','USBVOL'].map(k=>num(sys[k]));
+  const {chans}=cfg;
   const rows=chans.map((c,i)=>{
     const act=c.EQ.filter(e=>num(e.level)!==DS_EQ_BASE).length;
-    return `<div class="ii-row"><span>${OUT_NAMES[i]} CH${i+1}</span>`+
-      `<b>增益 ${(num(c.gain)/10).toFixed(1)}dB · 延时 ${(num(c.delay)/48).toFixed(2)}ms · EQ${act}段</b></div>`;
+    // 混音：列出非零的输入项（带音源名），便于一眼看出该通道混了哪些输入
+    const mix=[];
+    for(let m=0;m<19;m++){
+      const v=num(c['IN'+(m+1)+'Vol']);
+      if(v>0) mix.push((MIX_SRC_NAMES[m]||('IN'+(m+1)))+(v<100?' '+v:''));
+    }
+    const mixTxt=mix.length?mix.join(' · '):'无';
+    const hf=num(c.hFreq), lf=num(c.lFreq);
+    const mute=num(c.mute,1)?'开':'关';
+    return `<div class="ii-ch">`+
+      `<div class="ii-row"><span>${OUT_NAMES[i]} CH${i+1}</span>`+
+      `<b>增益 ${(num(c.gain)/10).toFixed(1)}dB · 延时 ${(num(c.delay)/48).toFixed(2)}ms · EQ ${act}段</b></div>`+
+      `<div class="ii-row ii-sub"><span>分频 / 静音</span><b>${hf}–${lf}Hz · ${mute}</b></div>`+
+      `<div class="ii-row ii-sub"><span>混音输入</span><b>${mixTxt}</b></div>`+
+      `</div>`;
   }).join('');
-  return `<div class="ii-h">${info.DeviceName||'DSP-F68'} · 音效方案</div>`+
-    `<div class="ii-row"><span>文件类型</span><b>${info.FileType||'single'}</b></div>`+
-    `<div class="ii-row"><span>文件音源</span><b>${src} <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
-    `<div class="ii-row"><span>文件主音量</span><b>${(num(sys.mainVol)/2).toFixed(1)} dB <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
-    `<div class="ii-row"><span>文件音源音量</span><b>${vols.join(' / ')} <i style="opacity:.6;font-style:normal">(不写入)</i></b></div>`+
-    `<div class="ii-sec">8 路输出通道（将被写入）</div>${rows}`+
-    `<div class="ii-note">本次只写入通道级参数：EQ、增益、延时、静音/相位、分频、混音、AllPass。`+
-    `设备的音源选择、主音量、音源音量、系统开关与方案密码保持原样不动。</div>`;
+  return `<div class="ii-h">8 路输出通道（将被写入）</div>${rows}`+
+    `<div class="ii-note">写入 EQ、增益、延时、静音/相位、分频、混音、AllPass；音源、主音量、系统开关与密码保持设备原值。</div>`;
 }
 
 /** 把导入的方案写入设备：只写通道级音效数据（EQ/增益/延时/静音相位/分频/混音/AllPass），
@@ -1594,9 +1603,12 @@ $('btnDelayRefresh').onclick=readDelays;
 $('btnDelayReset').onclick=resetDelays;
 // 本地导入音效方案
 let pendingImport=null;
+// 主入口：限定文档类型，iOS 上直接进入文件选择器（不会弹"拍照/照片图库/选择文件"三选一）
 $('btnImport').onclick=()=>{ const f=$('importFile'); if(f) f.click(); };
+// 兼容入口：*/* 全类型，供自定义后缀被灰显时兜底
+$('btnImportAny').onclick=()=>{ const f=$('importFileAny'); if(f) f.click(); };
 $('btnExport').onclick=()=>exportDspSingle();
-$('importFile').addEventListener('change',async e=>{
+async function onImportFileChange(e){
   const file=e.target.files && e.target.files[0];
   e.target.value='';  // 允许重复选择同一文件
   if(!file) return;
@@ -1609,7 +1621,9 @@ $('importFile').addEventListener('change',async e=>{
   }catch(err){
     modal('导入失败',errText(err));
   }
-});
+}
+$('importFile').addEventListener('change',onImportFileChange);
+$('importFileAny').addEventListener('change',onImportFileChange);
 $('importCancel').onclick=()=>$('importModal').classList.remove('show');
 $('importApply').onclick=()=>{
   if(!pendingImport) return;

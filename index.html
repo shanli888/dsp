@@ -305,7 +305,11 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
 .import-info .ii-sec{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);
   color:var(--txt);font-weight:600}
 .import-info .ii-row{display:flex;justify-content:space-between;gap:10px;padding:1px 0}
-.import-info .ii-row b{color:var(--txt);font-variant-numeric:tabular-nums;font-weight:600}
+.import-info .ii-row b{color:var(--txt);font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.import-info .ii-ch{margin:7px 0;padding:6px 9px;border:1px solid var(--line);border-radius:9px;background:rgba(127,140,170,.05)}
+.import-info .ii-ch .ii-row:first-child b{color:var(--accent)}
+.import-info .ii-row.ii-sub{font-size:11.5px;color:var(--sub)}
+.import-info .ii-row.ii-sub b{color:var(--sub);font-weight:500}
 .import-info .ii-note{margin-top:10px;color:var(--warn);font-size:11.5px}
 .import-actions{display:flex;gap:10px}
 .import-actions .btn{flex:1}
@@ -368,8 +372,10 @@ main{padding:16px 16px calc(28px + var(--safe-b));max-width:640px;margin:0 auto}
       <div class="import-row">
         <button class="btn ghost" id="btnImport">从本地导入音效方案</button>
         <button class="btn ghost" id="btnExport">导出当前方案</button>
-        <input type="file" id="importFile" accept="*/*" hidden>
+        <input type="file" id="importFile" accept=".dspSingle,.dspsingle,.json,.txt" hidden>
+        <input type="file" id="importFileAny" accept="*/*" hidden>
       </div>
+      <p class="desc" style="margin:6px 0 0;font-size:11.5px">若方案文件在列表里是灰色选不了，<button class="linkbtn" id="btnImportAny">用兼容模式选择</button></p>
       <div class="import-row" id="importedRow" hidden>
         <button class="btn ghost" id="btnReapply">↻ 再次应用「<span id="importedName"></span>」</button>
       </div>
